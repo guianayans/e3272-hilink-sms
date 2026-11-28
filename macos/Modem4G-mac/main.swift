@@ -1,0 +1,559 @@
+import Cocoa
+import ApplicationServices
+
+// ===== Config =====
+let BASE = "http://192.168.1.1"
+
+// ===== Helpers =====
+func xmlVal(_ s: String, _ tag: String) -> String? {
+    guard let a = s.range(of: "<\(tag)>"),
+          let b = s.range(of: "</\(tag)>", range: a.upperBound..<s.endIndex) else { return nil }
+    return String(s[a.upperBound..<b.lowerBound])
+}
+func fmtBytes(_ n: Double) -> String {
+    let u = ["B","KB","MB","GB","TB"]; var v = n; var i = 0
+    while v >= 1024 && i < u.count-1 { v /= 1024; i += 1 }
+    return String(format: (v >= 100 || i == 0) ? "%.0f %@" : "%.1f %@", v, u[i])
+}
+func fmtDur(_ sec: Double) -> String {
+    let s = Int(sec); let h = s/3600; let m = (s%3600)/60; let ss = s%60
+    if h > 0 { return String(format:"%dh %02dm", h, m) }
+    if m > 0 { return String(format:"%dm %02ds", m, ss) }
+    return "\(ss)s"
+}
+
+// ===== Palette =====
+let C_BG     = NSColor(srgbRed:0.035, green:0.040, blue:0.050, alpha:1)
+let C_PANEL  = NSColor(srgbRed:0.075, green:0.080, blue:0.095, alpha:1)
+let C_PANEL2 = NSColor(srgbRed:0.11,  green:0.12,  blue:0.14,  alpha:1)
+let C_LINE   = NSColor(white:1, alpha:0.08)
+let C_TXT    = NSColor(srgbRed:0.93,  green:0.94,  blue:0.96,  alpha:1)
+let C_DIM    = NSColor(srgbRed:0.52,  green:0.55,  blue:0.61,  alpha:1)
+let C_ACC    = NSColor(srgbRed:0.0,   green:0.85,  blue:0.58,  alpha:1)
+let C_GREEN  = NSColor(srgbRed:0.11,  green:0.86,  blue:0.46,  alpha:1)
+let C_YEL    = NSColor(srgbRed:0.98,  green:0.78,  blue:0.22,  alpha:1)
+let C_RED    = NSColor(srgbRed:0.95,  green:0.37,  blue:0.37,  alpha:1)
+
+func mkLabel(_ t: String, _ size: CGFloat, _ color: NSColor, _ weight: NSFont.Weight = .regular) -> NSTextField {
+    let l = NSTextField(labelWithString: t)
+    l.font = .systemFont(ofSize: size, weight: weight)
+    l.textColor = color
+    l.translatesAutoresizingMaskIntoConstraints = false
+    return l
+}
+
+final class FlippedView: NSView { override var isFlipped: Bool { true } }
+
+// ===== Signal bars =====
+final class SignalBars: NSView {
+    var level: Int = 0 { didSet { needsDisplay = true } }
+    var tint: NSColor = C_GREEN { didSet { needsDisplay = true } }
+    override func draw(_ dirty: NSRect) {
+        let n = 5; let gap: CGFloat = 3
+        let bw = (bounds.width - gap*CGFloat(n-1)) / CGFloat(n)
+        for i in 0..<n {
+            let h = bounds.height * (0.30 + 0.70*CGFloat(i)/CGFloat(n-1))
+            let rect = NSRect(x: CGFloat(i)*(bw+gap), y: 0, width: bw, height: h)
+            let path = NSBezierPath(roundedRect: rect, xRadius: 1.5, yRadius: 1.5)
+            (i < level ? tint : C_DIM.withAlphaComponent(0.22)).setFill()
+            path.fill()
+        }
+    }
+}
+
+final class Dot: NSView {
+    var color: NSColor = C_DIM { didSet { needsDisplay = true } }
+    override func draw(_ dirty: NSRect) {
+        let d = min(bounds.width, bounds.height) - 6
+        let rect = NSRect(x:(bounds.width-d)/2, y:(bounds.height-d)/2, width:d, height:d)
+        color.withAlphaComponent(0.28).setFill()
+        NSBezierPath(ovalIn: rect.insetBy(dx:-4, dy:-4)).fill()
+        color.setFill(); NSBezierPath(ovalIn: rect).fill()
+    }
+}
+
+final class LogoMark: NSView {
+    override func draw(_ dirty: NSRect) {
+        let r = bounds
+        let tile = NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8)
+        C_PANEL2.setFill(); tile.fill(); C_LINE.setStroke(); tile.lineWidth = 1; tile.stroke()
+        let cx = r.minX + r.width*0.33, cy = r.minY + r.height*0.33
+        for (i, rad) in [r.width*0.17, r.width*0.29, r.width*0.41].enumerated() {
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: NSPoint(x: cx, y: cy), radius: rad, startAngle: 15, endAngle: 75)
+            arc.lineWidth = 2.2
+            C_ACC.withAlphaComponent(0.5 + 0.17*Double(i)).setStroke(); arc.stroke()
+        }
+        C_ACC.setFill(); NSBezierPath(ovalIn: NSRect(x: cx-2.3, y: cy-2.3, width: 4.6, height: 4.6)).fill()
+    }
+}
+
+final class Pill: NSView {
+    private let label = NSTextField(labelWithString: "")
+    var onClick: (() -> Void)?
+    var fill: NSColor = C_PANEL2 { didSet { needsDisplay = true } }
+    var title: String = "" { didSet { label.stringValue = title } }
+    var titleColor: NSColor = C_TXT { didSet { label.textColor = titleColor } }
+    init(_ t: String, fill: NSColor = C_PANEL2, color: NSColor = C_TXT) {
+        super.init(frame: .zero); self.fill = fill
+        translatesAutoresizingMaskIntoConstraints = false
+        label.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        label.textColor = color; label.stringValue = t; label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            heightAnchor.constraint(equalToConstant: 30)
+        ])
+        self.title = t; self.titleColor = color
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirty: NSRect) {
+        let p = NSBezierPath(roundedRect: bounds, xRadius: bounds.height/2, yRadius: bounds.height/2)
+        fill.setFill(); p.fill(); C_LINE.setStroke(); p.lineWidth = 1; p.stroke()
+    }
+    override func mouseDown(with e: NSEvent) { alphaValue = 0.7 }
+    override func mouseUp(with e: NSEvent) { alphaValue = 1; if bounds.contains(convert(e.locationInWindow, from: nil)) { onClick?() } }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+}
+
+// ===== Dashboard building blocks =====
+final class Row: NSView {
+    let v = mkLabel("—", 12.5, C_TXT, .semibold)
+    init(_ key: String, valueColor: NSColor = C_TXT) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let k = mkLabel(key, 12.5, C_DIM, .regular)
+        v.alignment = .right; v.textColor = valueColor; v.lineBreakMode = .byTruncatingTail
+        v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(k); addSubview(v)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 19),
+            k.leadingAnchor.constraint(equalTo: leadingAnchor),
+            k.centerYAnchor.constraint(equalTo: centerYAnchor),
+            v.trailingAnchor.constraint(equalTo: trailingAnchor),
+            v.centerYAnchor.constraint(equalTo: centerYAnchor),
+            v.leadingAnchor.constraint(greaterThanOrEqualTo: k.trailingAnchor, constant: 10),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    @discardableResult func set(_ s: String?) -> Row { v.stringValue = (s?.isEmpty ?? true) ? "—" : s!; return self }
+    func color(_ c: NSColor) { v.textColor = c }
+}
+
+final class Card: NSView {
+    let body = NSStackView()
+    init(_ title: String) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = C_PANEL.cgColor
+        layer?.cornerRadius = 14; layer?.borderWidth = 1; layer?.borderColor = C_LINE.cgColor
+        translatesAutoresizingMaskIntoConstraints = false
+        let t = mkLabel(title.uppercased(), 11, C_DIM, .bold)
+        body.orientation = .vertical; body.alignment = .leading; body.spacing = 9
+        body.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(t); addSubview(body)
+        NSLayoutConstraint.activate([
+            t.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            t.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            body.topAnchor.constraint(equalTo: t.bottomAnchor, constant: 13),
+            body.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            body.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
+            body.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func add(_ v: NSView) {
+        body.addArrangedSubview(v)
+        v.leadingAnchor.constraint(equalTo: body.leadingAnchor).isActive = true
+        v.trailingAnchor.constraint(equalTo: body.trailingAnchor).isActive = true
+    }
+}
+
+// ===== App =====
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var window: NSWindow!
+    let dot = Dot()
+    let statusLabel = mkLabel("Conectando…", 13, C_TXT, .semibold)
+    let bars = SignalBars()
+    let netLabel = mkLabel("—", 12.5, C_DIM, .semibold)
+    let dataLabel = mkLabel("↓ —   ↑ —", 12, C_DIM, .medium)
+    var connectPill: Pill!
+    var timer: Timer?
+    var dataOn = false
+    var infoLoaded = false
+    var lastSwitchTry = Date.distantPast
+
+    // Se o modem estiver em modo CD (1f01), roda o switcher setuid-root (contexto gráfico do app = funciona).
+    func ensureModemSwitched() {
+        guard Date().timeIntervalSince(lastSwitchTry) > 4 else { return }
+        lastSwitchTry = Date()
+        DispatchQueue.global().async { [weak self] in
+            let check = Process()
+            check.launchPath = "/bin/sh"
+            check.arguments = ["-c", "ioreg -rc IOUSBHostDevice -w 0 2>/dev/null | grep -A20 'HUAWEI Mobile' | grep -q '\"idProduct\" = 7937'"]
+            do { try check.run() } catch { return }
+            check.waitUntilExit()
+            guard check.terminationStatus == 0 else { return }   // não está em 1f01
+            DispatchQueue.main.async { self?.bigSub.stringValue = "Ativando o modem…"; self?.startDialogDismiss() }
+            let sw = Process()
+            sw.launchPath = "/usr/local/bin/modem4g-hlswitch"
+            do { try sw.run(); sw.waitUntilExit() } catch { }
+        }
+    }
+
+    // ===== Auto-fecha o aviso "disk not readable" (Accessibility) =====
+    var dismissTimer: Timer?
+    func startDialogDismiss() {
+        guard AXIsProcessTrusted() else { return }   // sem permissão de Acessibilidade, ignora
+        dismissTimer?.invalidate()
+        var count = 0
+        dismissTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] t in
+            self?.dismissDiskDialog()
+            count += 1
+            if count >= 22 { t.invalidate() }   // ~18s cobrindo a janela do switch + aviso teimoso
+        }
+    }
+    func dismissDiskDialog() {
+        for app in NSWorkspace.shared.runningApplications {
+            let ax = AXUIElementCreateApplication(app.processIdentifier)
+            var winsRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute as CFString, &winsRef) == .success,
+                  let windows = winsRef as? [AXUIElement] else { continue }
+            for w in windows {
+                if let btn = axFindButton(w, titles: ["Ignore", "Ignorar"], depth: 0) {
+                    AXUIElementPerformAction(btn, kAXPressAction as CFString)
+                }
+            }
+        }
+    }
+    func axFindButton(_ el: AXUIElement, titles: [String], depth: Int) -> AXUIElement? {
+        if depth > 6 { return nil }
+        var roleRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
+        if (roleRef as? String) == (kAXButtonRole as String) {
+            var titleRef: CFTypeRef?
+            AXUIElementCopyAttributeValue(el, kAXTitleAttribute as CFString, &titleRef)
+            if let t = titleRef as? String, titles.contains(t) { return el }
+        }
+        var childrenRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+           let children = childrenRef as? [AXUIElement] {
+            for c in children {
+                if let found = axFindButton(c, titles: titles, depth: depth + 1) { return found }
+            }
+        }
+        return nil
+    }
+
+    // big status in card
+    let bigStatus = mkLabel("—", 22, C_TXT, .bold)
+    let bigSub = mkLabel("", 12.5, C_DIM, .medium)
+    // rows
+    var R: [String: Row] = [:]
+    func row(_ k: String, _ key: String, into card: Card, color: NSColor = C_TXT) {
+        let r = Row(key, valueColor: color); R[k] = r; card.add(r)
+    }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        buildMenu()
+        let vis = NSScreen.main?.visibleFrame ?? NSRect(x:0,y:0,width:1280,height:800)
+        let w = min(1180, vis.width*0.80), h = min(820, vis.height*0.88)
+        let rect = NSRect(x: vis.midX - w/2, y: vis.midY - h/2, width: w, height: h)
+        window = NSWindow(contentRect: rect,
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+        window.title = "Modem4G"
+        window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden
+        window.backgroundColor = C_BG; window.minSize = NSSize(width: 820, height: 560)
+        window.collectionBehavior = [.fullScreenPrimary]
+        window.appearance = NSAppearance(named: .darkAqua)
+
+        let root = NSView(frame: rect); root.wantsLayer = true
+        root.layer?.backgroundColor = C_BG.cgColor
+        window.contentView = root
+
+        let strip = buildStatusStrip(); root.addSubview(strip)
+        let scroll = buildDashboard(); root.addSubview(scroll)
+
+        NSLayoutConstraint.activate([
+            strip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            strip.topAnchor.constraint(equalTo: root.topAnchor),
+            strip.heightAnchor.constraint(equalToConstant: 64),
+            scroll.topAnchor.constraint(equalTo: strip.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.poll() }
+        poll()
+
+        // pede permissão de Acessibilidade (necessária p/ auto-fechar o aviso de disco)
+        let axOpts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(axOpts)
+    }
+
+    func buildStatusStrip() -> NSView {
+        let strip = NSView(); strip.wantsLayer = true
+        strip.layer?.backgroundColor = C_PANEL.cgColor
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        let line = NSView(); line.wantsLayer = true; line.layer?.backgroundColor = C_LINE.cgColor
+        line.translatesAutoresizingMaskIntoConstraints = false; strip.addSubview(line)
+        let logo = LogoMark(); logo.translatesAutoresizingMaskIntoConstraints = false
+        let brand = mkLabel("Modem4G", 15, C_TXT, .bold)
+        let model = mkLabel("Huawei E3272 · LTE", 11, C_DIM, .medium)
+        let bs = NSStackView(views: [brand, model]); bs.orientation = .vertical; bs.alignment = .leading; bs.spacing = 1
+        bs.translatesAutoresizingMaskIntoConstraints = false
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        bars.translatesAutoresizingMaskIntoConstraints = false
+        let sig = NSStackView(views: [bars, netLabel]); sig.orientation = .horizontal; sig.spacing = 8; sig.alignment = .centerY
+        sig.translatesAutoresizingMaskIntoConstraints = false
+        let reloadPill = Pill("⟳  Atualizar"); reloadPill.onClick = { [weak self] in self?.poll() }
+        connectPill = Pill("Conectar", fill: C_ACC.withAlphaComponent(0.16), color: C_ACC)
+        connectPill.onClick = { [weak self] in self?.toggleData() }
+        [logo, bs, dot, statusLabel, sig, dataLabel, reloadPill, connectPill].forEach { strip.addSubview($0) }
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: strip.leadingAnchor),
+            line.trailingAnchor.constraint(equalTo: strip.trailingAnchor),
+            line.bottomAnchor.constraint(equalTo: strip.bottomAnchor), line.heightAnchor.constraint(equalToConstant: 1),
+            logo.leadingAnchor.constraint(equalTo: strip.leadingAnchor, constant: 82),
+            logo.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            logo.widthAnchor.constraint(equalToConstant: 34), logo.heightAnchor.constraint(equalToConstant: 34),
+            bs.leadingAnchor.constraint(equalTo: logo.trailingAnchor, constant: 11),
+            bs.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            dot.leadingAnchor.constraint(equalTo: bs.trailingAnchor, constant: 26),
+            dot.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            dot.widthAnchor.constraint(equalToConstant: 18), dot.heightAnchor.constraint(equalToConstant: 18),
+            statusLabel.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
+            statusLabel.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            bars.widthAnchor.constraint(equalToConstant: 26), bars.heightAnchor.constraint(equalToConstant: 18),
+            sig.leadingAnchor.constraint(equalTo: statusLabel.trailingAnchor, constant: 22),
+            sig.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            dataLabel.leadingAnchor.constraint(equalTo: sig.trailingAnchor, constant: 22),
+            dataLabel.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            connectPill.trailingAnchor.constraint(equalTo: strip.trailingAnchor, constant: -18),
+            connectPill.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            connectPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 112),
+            reloadPill.trailingAnchor.constraint(equalTo: connectPill.leadingAnchor, constant: -10),
+            reloadPill.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+        ])
+        return strip
+    }
+
+    func buildDashboard() -> NSScrollView {
+        let scroll = NSScrollView(); scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true; scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets(top: 20, left: 0, bottom: 20, right: 0)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        let doc = FlippedView(); doc.translatesAutoresizingMaskIntoConstraints = false
+
+        // Conexão card (accent)
+        let cConn = Card("Conexão")
+        let statStack = NSStackView(views: [bigStatus, bigSub]); statStack.orientation = .vertical; statStack.alignment = .leading; statStack.spacing = 2
+        statStack.translatesAutoresizingMaskIntoConstraints = false
+        cConn.add(statStack)
+        row("ip", "IP (WAN)", into: cConn)
+        row("uptime", "Tempo conectado", into: cConn)
+        row("op", "Operadora", into: cConn, color: C_ACC)
+
+        // Sinal
+        let cSig = Card("Sinal")
+        let bars2 = SignalBars(); bars2.translatesAutoresizingMaskIntoConstraints = false
+        bars2.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        bars2.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        self.bars2 = bars2
+        let bwrap = NSView(); bwrap.translatesAutoresizingMaskIntoConstraints = false; bwrap.addSubview(bars2)
+        NSLayoutConstraint.activate([bars2.leadingAnchor.constraint(equalTo: bwrap.leadingAnchor), bars2.topAnchor.constraint(equalTo: bwrap.topAnchor), bars2.bottomAnchor.constraint(equalTo: bwrap.bottomAnchor)])
+        cSig.add(bwrap)
+        row("type", "Tecnologia", into: cSig)
+        row("strength", "Intensidade", into: cSig)
+        row("level", "Nível", into: cSig)
+        row("roam", "Roaming", into: cSig)
+
+        // Dados
+        let cData = Card("Dados")
+        row("rate", "Agora", into: cData, color: C_ACC)
+        row("sess", "Sessão", into: cData)
+        row("month", "Mês atual", into: cData)
+        row("total", "Total", into: cData)
+
+        // Dispositivo
+        let cDev = Card("Dispositivo")
+        row("model", "Modelo", into: cDev)
+        row("sim", "Nº do SIM", into: cDev)
+        row("imei", "IMEI", into: cDev)
+        row("iccid", "ICCID", into: cDev)
+        row("fw", "Firmware", into: cDev)
+
+        // columns
+        let left = NSStackView(views: [cConn, cData]); left.orientation = .vertical; left.spacing = 16; left.alignment = .leading
+        let right = NSStackView(views: [cSig, cDev]); right.orientation = .vertical; right.spacing = 16; right.alignment = .leading
+        left.translatesAutoresizingMaskIntoConstraints = false; right.translatesAutoresizingMaskIntoConstraints = false
+        [cConn, cData].forEach { $0.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true }
+        [cSig, cDev].forEach { $0.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true }
+        let cols = NSStackView(views: [left, right]); cols.orientation = .horizontal; cols.distribution = .fillEqually; cols.spacing = 16; cols.alignment = .top
+        cols.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(cols)
+        scroll.documentView = doc
+        NSLayoutConstraint.activate([
+            doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            cols.topAnchor.constraint(equalTo: doc.topAnchor),
+            cols.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 22),
+            cols.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -22),
+            cols.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
+        ])
+        return scroll
+    }
+    var bars2: SignalBars!
+
+    func buildMenu() {
+        let main = NSMenu(); let appItem = NSMenuItem(); main.addItem(appItem)
+        let m = NSMenu()
+        m.addItem(withTitle: "Atualizar", action: #selector(refresh), keyEquivalent: "r")
+        let fs = m.addItem(withTitle: "Tela cheia", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fs.keyEquivalentModifierMask = [.command, .control]
+        m.addItem(.separator())
+        m.addItem(withTitle: "Ocultar", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        m.addItem(withTitle: "Sair", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = m; NSApp.mainMenu = main
+    }
+    @objc func refresh() { poll() }
+
+    // ===== Networking =====
+    func fetch(_ path: String, _ done: @escaping (String?) -> Void) {
+        guard let url = URL(string: BASE + path) else { done(nil); return }
+        var req = URLRequest(url: url); req.timeoutInterval = 4; req.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: req) { d, _, _ in done(d.flatMap { String(data: $0, encoding: .utf8) }) }.resume()
+    }
+    func netName(_ n: Int) -> String {
+        if n == 0 { return "—" }; if n <= 3 { return "2G (EDGE/GPRS)" }; if n < 19 { return "3G" }; return "4G LTE"
+    }
+    func netShort(_ n: Int) -> String { if n == 0 { return "—" }; if n <= 3 { return "2G" }; if n < 19 { return "3G" }; return "4G" }
+
+    func poll() {
+        fetch("/api/monitoring/status") { [weak self] s in
+            guard let self = self else { return }
+            DispatchQueue.main.async {
+                guard let s = s, let csS = xmlVal(s, "ConnectionStatus") else { self.offline(); return }
+                let cs = Int(csS) ?? 0
+                let sig = Int(xmlVal(s, "SignalIcon") ?? "0") ?? 0
+                let nt = Int(xmlVal(s, "CurrentNetworkType") ?? "0") ?? 0
+                self.R["ip"]?.set(xmlVal(s, "WanIPAddress"))
+                self.R["strength"]?.set(xmlVal(s, "SignalStrength").map { $0 + "%" })
+                self.R["roam"]?.set(xmlVal(s, "RoamingStatus") == "1" ? "Sim" : "Não")
+                self.updateStatus(cs: cs, sig: sig, net: nt)
+            }
+        }
+        fetch("/api/monitoring/traffic-statistics") { [weak self] s in
+            guard let s = s else { return }
+            let dl = Double(xmlVal(s,"CurrentDownloadRate") ?? "0") ?? 0
+            let ul = Double(xmlVal(s,"CurrentUploadRate") ?? "0") ?? 0
+            let sd = Double(xmlVal(s,"CurrentDownload") ?? "0") ?? 0
+            let su = Double(xmlVal(s,"CurrentUpload") ?? "0") ?? 0
+            let td = Double(xmlVal(s,"TotalDownload") ?? "0") ?? 0
+            let tu = Double(xmlVal(s,"TotalUpload") ?? "0") ?? 0
+            let ct = Double(xmlVal(s,"CurrentConnectTime") ?? "0") ?? 0
+            DispatchQueue.main.async {
+                self?.dataLabel.stringValue = "↓ \(fmtBytes(dl))/s   ↑ \(fmtBytes(ul))/s"
+                self?.R["rate"]?.set("↓ \(fmtBytes(dl))/s   ↑ \(fmtBytes(ul))/s")
+                self?.R["sess"]?.set("↓ \(fmtBytes(sd))   ↑ \(fmtBytes(su))")
+                self?.R["total"]?.set("↓ \(fmtBytes(td))   ↑ \(fmtBytes(tu))")
+                self?.R["uptime"]?.set(ct > 0 ? fmtDur(ct) : "—")
+            }
+        }
+        fetch("/api/monitoring/month-statistics") { [weak self] s in
+            guard let s = s else { return }
+            let md = Double(xmlVal(s,"CurrentMonthDownload") ?? "0") ?? 0
+            let mu = Double(xmlVal(s,"CurrentMonthUpload") ?? "0") ?? 0
+            DispatchQueue.main.async { self?.R["month"]?.set("↓ \(fmtBytes(md))   ↑ \(fmtBytes(mu))") }
+        }
+        fetch("/api/net/current-plmn") { [weak self] s in
+            guard let s = s else { return }
+            let name = xmlVal(s,"FullName") ?? xmlVal(s,"ShortName") ?? ""
+            DispatchQueue.main.async { self?.R["op"]?.set(name) }
+        }
+        fetch("/api/dialup/mobile-dataswitch") { [weak self] s in
+            guard let s = s, let v = xmlVal(s,"dataswitch") else { return }
+            DispatchQueue.main.async { self?.setDataState(v == "1") }
+        }
+        if !infoLoaded {
+            fetch("/api/device/information") { [weak self] s in
+                guard let s = s else { return }
+                self?.infoLoaded = true
+                DispatchQueue.main.async {
+                    self?.R["model"]?.set(xmlVal(s,"DeviceName"))
+                    self?.R["sim"]?.set(xmlVal(s,"Msisdn"))
+                    self?.R["imei"]?.set(xmlVal(s,"Imei"))
+                    self?.R["iccid"]?.set(xmlVal(s,"Iccid"))
+                    self?.R["fw"]?.set(xmlVal(s,"SoftwareVersion"))
+                }
+            }
+        }
+    }
+
+    func updateStatus(cs: Int, sig: Int, net: Int) {
+        let lvl = max(0, min(5, sig)); bars.level = lvl; bars2?.level = lvl
+        netLabel.stringValue = netShort(net)
+        R["type"]?.set(netName(net))
+        R["level"]?.set("\(lvl)/5")
+        switch cs {
+        case 901:
+            dot.color = C_GREEN; bars.tint = C_GREEN; bars2?.tint = C_GREEN
+            statusLabel.stringValue = "Conectado"; statusLabel.textColor = C_TXT; netLabel.textColor = C_ACC
+            bigStatus.stringValue = "Conectado"; bigStatus.textColor = C_GREEN
+            bigSub.stringValue = "Dados móveis ativos · \(netName(net))"
+        case 900, 905, 904:
+            dot.color = C_YEL; bars.tint = C_YEL; bars2?.tint = C_YEL
+            statusLabel.stringValue = "Conectando…"; statusLabel.textColor = C_TXT; netLabel.textColor = C_DIM
+            bigStatus.stringValue = "Conectando…"; bigStatus.textColor = C_YEL; bigSub.stringValue = "Registrando na rede"
+        default:
+            let noSig = (lvl == 0)
+            dot.color = noSig ? C_RED : C_YEL; bars.tint = noSig ? C_RED : C_YEL; bars2?.tint = noSig ? C_RED : C_YEL
+            statusLabel.stringValue = noSig ? "Sem sinal" : "Desconectado"; statusLabel.textColor = C_TXT; netLabel.textColor = C_DIM
+            bigStatus.stringValue = noSig ? "Sem sinal" : "Desconectado"; bigStatus.textColor = noSig ? C_RED : C_DIM
+            bigSub.stringValue = noSig ? "Rádio sem recepção (antena/posição)" : "Dados móveis desligados"
+        }
+    }
+
+    func setDataState(_ on: Bool) {
+        dataOn = on
+        if on { connectPill.title = "Desconectar"; connectPill.titleColor = C_RED; connectPill.fill = C_RED.withAlphaComponent(0.14) }
+        else  { connectPill.title = "Conectar";    connectPill.titleColor = C_ACC; connectPill.fill = C_ACC.withAlphaComponent(0.16) }
+    }
+
+    func offline() {
+        dot.color = C_DIM; bars.level = 0; bars2?.level = 0
+        statusLabel.stringValue = "Modem não encontrado"; statusLabel.textColor = C_DIM; netLabel.stringValue = "—"
+        bigStatus.stringValue = "Offline"; bigStatus.textColor = C_DIM; bigSub.stringValue = "Procurando o modem…"
+        ensureModemSwitched()
+    }
+
+    func toggleData() {
+        let target = !dataOn
+        fetch("/api/webserver/SesTokInfo") { [weak self] s in
+            guard let s = s, let tok = xmlVal(s, "TokInfo") else { return }
+            let ses = xmlVal(s, "SesInfo") ?? ""
+            guard let url = URL(string: BASE + "/api/dialup/mobile-dataswitch") else { return }
+            var req = URLRequest(url: url); req.httpMethod = "POST"
+            req.setValue(tok, forHTTPHeaderField: "__RequestVerificationToken")
+            if !ses.isEmpty { req.setValue("SessionID=" + ses, forHTTPHeaderField: "Cookie") }
+            req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+            req.httpBody = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><dataswitch>\(target ? 1 : 0)</dataswitch></request>".data(using: .utf8)
+            URLSession.shared.dataTask(with: req) { _, _, _ in
+                DispatchQueue.main.async { self?.setDataState(target); self?.poll() }
+            }.resume()
+        }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.run()

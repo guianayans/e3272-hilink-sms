@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>io.github.guianayans.modem4g.switch</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/bin/modem4g-switch.sh</string>
+    </array>
+    <key>LaunchEvents</key>
+    <dict>
+        <key>com.apple.iokit.matching</key>
+        <dict>
+            <key>modem4g-cd-plugged</key>
+            <dict>
+                <key>IOProviderClass</key>
+                <string>IOUSBHostDevice</string>
+                <key>idVendor</key>
+                <integer>4817</integer>
+                <key>idProduct</key>
+                <integer>7937</integer>
+            </dict>
+        </dict>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/tmp/modem4g-switch.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/modem4g-switch.log</string>
+</dict>
+</plist>

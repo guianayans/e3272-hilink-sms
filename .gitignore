@@ -1,0 +1,13 @@
+# firmwares Huawei (copyright + grandes) - veja firmware/README.md
+*.exe
+*.bin
+*.7z
+*.dgtk
+# build artifacts do app Mac
+Modem4G.app/
+Modem4G
+icon_gen
+modem4g-hlswitch
+modem4g-nodialog
+.DS_Store
+re_work/
