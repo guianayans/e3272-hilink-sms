@@ -33,6 +33,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$HERE/Modem4G"   "$APP/Contents/MacOS/Modem4G"
 cp "$HERE/Info.plist" "$APP/Contents/Info.plist"
 [ -f "$HERE/AppIcon.icns" ] && cp "$HERE/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp "$HERE/install/modem4g-hlswitch" "$APP/Contents/Resources/modem4g-hlswitch" 2>/dev/null || true  # ajudante embutido (p/ auto-instalação pelo app)
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 codesign --force --deep -s - "$APP" 2>/dev/null || true
 echo "==> Modem4G.app montado"

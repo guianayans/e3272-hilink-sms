@@ -185,22 +185,123 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var dataOn = false
     var infoLoaded = false
     var lastSwitchTry = Date.distantPast
+    var helperCooldown = Date.distantPast
 
     // Se o modem estiver em modo CD (1f01), roda o switcher setuid-root (contexto gráfico do app = funciona).
+    // Na 1ª vez, se o ajudante não estiver instalado, pede autorização e se instala sozinho (sem Terminal).
     func ensureModemSwitched() {
         guard Date().timeIntervalSince(lastSwitchTry) > 4 else { return }
         lastSwitchTry = Date()
         DispatchQueue.global().async { [weak self] in
+            guard let self = self else { return }
             let check = Process()
             check.launchPath = "/bin/sh"
             check.arguments = ["-c", "ioreg -rc IOUSBHostDevice -w 0 2>/dev/null | grep -A20 'HUAWEI Mobile' | grep -q '\"idProduct\" = 7937'"]
             do { try check.run() } catch { return }
             check.waitUntilExit()
             guard check.terminationStatus == 0 else { return }   // não está em 1f01
-            DispatchQueue.main.async { self?.bigSub.stringValue = "Ativando o modem…"; self?.startDialogDismiss() }
+            // Garante o ajudante setuid-root; na 1ª vez instala com 1 prompt nativo do macOS.
+            if !self.helperInstalledOK() {
+                guard Date() > self.helperCooldown else { return }
+                DispatchQueue.main.async { self.bigSub.stringValue = "Instalando (autorize)…" }
+                if !self.installHelper() {
+                    self.helperCooldown = Date().addingTimeInterval(60)   // cancelou/falhou: espera p/ não insistir
+                    DispatchQueue.main.async { self.bigSub.stringValue = "Precisa autorizar p/ ativar o modem" }
+                    return
+                }
+            }
+            DispatchQueue.main.async { self.bigSub.stringValue = "Ativando o modem…"; self.startDialogDismiss() }
             let sw = Process()
             sw.launchPath = "/usr/local/bin/modem4g-hlswitch"
             do { try sw.run(); sw.waitUntilExit() } catch { }
+        }
+    }
+
+    // O ajudante já está instalado como setuid-root?
+    func helperInstalledOK() -> Bool {
+        let p = "/usr/local/bin/modem4g-hlswitch"
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: p),
+              let attrs = try? fm.attributesOfItem(atPath: p),
+              let perms = (attrs[.posixPermissions] as? NSNumber)?.uint16Value,
+              let owner = (attrs[.ownerAccountID] as? NSNumber)?.intValue
+        else { return false }
+        return owner == 0 && (perms & 0o4000) != 0   // dono root + bit setuid
+    }
+
+    // Instala o ajudante embutido no app em /usr/local/bin como setuid-root (1 prompt do macOS).
+    func installHelper() -> Bool {
+        guard let src = Bundle.main.path(forResource: "modem4g-hlswitch", ofType: nil) else { return false }
+        let sh = "mkdir -p /usr/local/bin && cp '\(src)' /usr/local/bin/modem4g-hlswitch && chown root:wheel /usr/local/bin/modem4g-hlswitch && chmod 4755 /usr/local/bin/modem4g-hlswitch"
+        let esc = sh.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let p = Process()
+        p.launchPath = "/usr/bin/osascript"
+        p.arguments = ["-e", "do shell script \"\(esc)\" with administrator privileges with prompt \"O Modem4G precisa instalar um componente para ativar o modem.\""]
+        do { try p.run(); p.waitUntilExit(); return p.terminationStatus == 0 } catch { return false }
+    }
+
+    // ===== Primeira execução: configura tudo com 1 autorização =====
+    func setupComplete() -> Bool {
+        let inApps = Bundle.main.bundlePath.hasPrefix("/Applications/")
+        let agent = (NSHomeDirectory() as NSString).appendingPathComponent("Library/LaunchAgents/io.github.guianayans.modem4g.open.plist")
+        return inApps && helperInstalledOK() && FileManager.default.fileExists(atPath: agent)
+    }
+
+    func offerFirstRunSetup() {
+        guard !setupComplete() else { return }
+        let a = NSAlert()
+        a.messageText = "Configurar o Modem4G?"
+        a.informativeText = "Vou instalar o app em Aplicativos, ligar a abertura automática ao conectar o modem, e instalar um componente para ativar o modem. Pede sua senha uma única vez."
+        a.addButton(withTitle: "Instalar")
+        a.addButton(withTitle: "Agora não")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        DispatchQueue.global().async { [weak self] in self?.doFullInstall() }
+    }
+
+    func doFullInstall() {
+        guard let helperSrc = Bundle.main.path(forResource: "modem4g-hlswitch", ofType: nil) else { return }
+        let appSrc = Bundle.main.bundlePath
+        let user = NSUserName()
+        var sh = "mkdir -p /usr/local/bin && cp '\(helperSrc)' /usr/local/bin/modem4g-hlswitch && chown root:wheel /usr/local/bin/modem4g-hlswitch && chmod 4755 /usr/local/bin/modem4g-hlswitch"
+        if !appSrc.hasPrefix("/Applications/") {
+            sh += " && rm -rf /Applications/Modem4G.app && cp -R '\(appSrc)' /Applications/Modem4G.app && chown -R \(user) /Applications/Modem4G.app"
+        }
+        let esc = sh.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let p = Process(); p.launchPath = "/usr/bin/osascript"
+        p.arguments = ["-e", "do shell script \"\(esc)\" with administrator privileges with prompt \"Configurar o Modem4G\""]
+        do { try p.run(); p.waitUntilExit() } catch { return }
+        guard p.terminationStatus == 0 else {
+            DispatchQueue.main.async { self.bigSub.stringValue = "Configuração cancelada" }
+            return
+        }
+        installOpenAgent()
+        DispatchQueue.main.async {
+            let d = NSAlert(); d.messageText = "Pronto! ✅"
+            d.informativeText = "Agora é só conectar o modem (com o chip) — o app abre e ativa a internet sozinho."
+            d.addButton(withTitle: "OK"); d.runModal()
+        }
+    }
+
+    func installOpenAgent() {
+        let dir = (NSHomeDirectory() as NSString).appendingPathComponent("Library/LaunchAgents")
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let plistPath = (dir as NSString).appendingPathComponent("io.github.guianayans.modem4g.open.plist")
+        let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            + "<plist version=\"1.0\"><dict>\n"
+            + "<key>Label</key><string>io.github.guianayans.modem4g.open</string>\n"
+            + "<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>-a</string><string>/Applications/Modem4G.app</string></array>\n"
+            + "<key>LaunchEvents</key><dict><key>com.apple.iokit.matching</key><dict>\n"
+            + "<key>m4g-cd</key><dict><key>IOProviderClass</key><string>IOUSBHostDevice</string><key>idVendor</key><integer>4817</integer><key>idProduct</key><integer>7937</integer></dict>\n"
+            + "<key>m4g-db</key><dict><key>IOProviderClass</key><string>IOUSBHostDevice</string><key>idVendor</key><integer>4817</integer><key>idProduct</key><integer>5339</integer></dict>\n"
+            + "<key>m4g-dc</key><dict><key>IOProviderClass</key><string>IOUSBHostDevice</string><key>idVendor</key><integer>4817</integer><key>idProduct</key><integer>5340</integer></dict>\n"
+            + "</dict></dict>\n"
+            + "<key>ThrottleInterval</key><integer>5</integer>\n"
+            + "</dict></plist>\n"
+        try? plist.write(toFile: plistPath, atomically: true, encoding: .utf8)
+        let uid = getuid()
+        for args in [["bootout", "gui/\(uid)/io.github.guianayans.modem4g.open"], ["bootstrap", "gui/\(uid)", plistPath]] {
+            let pr = Process(); pr.launchPath = "/bin/launchctl"; pr.arguments = args
+            try? pr.run(); pr.waitUntilExit()
         }
     }
 
@@ -297,6 +398,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // pede permissão de Acessibilidade (necessária p/ auto-fechar o aviso de disco)
         let axOpts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(axOpts)
+
+        // Primeira vez: oferece configurar tudo (app em Aplicativos + ajudante + auto-abrir) com 1 prompt
+        offerFirstRunSetup()
     }
 
     func buildStatusStrip() -> NSView {
