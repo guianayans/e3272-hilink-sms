@@ -4,12 +4,14 @@ No Mac o modem **em HiLink (CDC-ECM) é nativo** — o problema é que o macOS *
 
 ## Instalar o app Modem4G
 
+Pré-requisitos: **Xcode Command Line Tools** (`xcode-select --install`) e **libusb** (`brew install libusb`).
+
 ```bash
 cd macos/Modem4G-mac
-./install/install.sh
+sudo bash install/install.sh
 ```
-O instalador:
-- compila o `main.swift` e o helper de switch (`modem4g-hlswitch`) a partir do `.c`/`.swift`;
+O instalador roda o `build.sh` e depois instala:
+- compila o `main.swift` → `Modem4G.app` e o helper de switch (`modem4g-hlswitch`, libusb) — roda em **Intel e Apple Silicon**;
 - instala o helper setuid-root em `/usr/local/bin/`;
 - copia o app pra `/Applications/`;
 - registra os LaunchAgents (`io.github.guianayans.modem4g.open`/`switch`) pra abrir/trocar sozinho quando o modem conectar.
@@ -32,4 +34,4 @@ Na primeira vez, autorize em Ajustes do Sistema:
 
 - O switch é uma mensagem **bulk** de 31 bytes pro endpoint `0x01` (a mesma do `usb_modeswitch` HuaweiNewMode), feita pelo `modem4g-hlswitch` (libusb).
 - O app não usa webview; é AppKit puro, consultando a API XML do modem em `192.168.1.1`.
-- Se não quiser o app, dá pra trocar manualmente com `usb_modeswitch` numa máquina Linux e usar só o navegador.
+- **Mac antigo, ou sem querer instalar o app:** veja [`SWITCH_MANUAL.md`](SWITCH_MANUAL.md) — troca o modo com `usb_modeswitch` (sem compilar nada) e você usa só o navegador. Serve pra Linux/Windows também.

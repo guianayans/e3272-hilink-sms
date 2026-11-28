@@ -11,6 +11,12 @@ APPSRC="$(cd "$HERE/.." && pwd)/Modem4G.app"
 UIDN=$(id -u "$RUSER")
 echo "==> usuário: $RUSER (uid $UIDN)"
 
+# 0) compila do source se o app/switcher ainda não existirem (Intel e Apple Silicon)
+if [ ! -d "$APPSRC" ] || [ ! -x "$HERE/modem4g-hlswitch" ]; then
+  echo "==> compilando do source (build.sh)..."
+  sudo -u "$RUSER" bash "$(cd "$HERE/.." && pwd)/build.sh"
+fi
+
 # 1) switcher SETUID-ROOT (o próprio app chama ele quando vê o modem em 1f01)
 mkdir -p /usr/local/bin
 cp "$HERE/modem4g-hlswitch" /usr/local/bin/modem4g-hlswitch
