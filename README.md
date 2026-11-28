@@ -60,6 +60,7 @@ scripts/     yaffs_scan.py, yaffs_extract.py (extratores YAFFS próprios) + flas
 macos/       Modem4G-mac/ — app nativo (AppKit) que faz o switch HiLink + abre sozinho no Mac
 docs/        guia de flash, uso Windows/macOS, achados da engenharia reversa, notas de dev
 firmware/    de onde baixar o firmware + a WebUI com SMS
+windows-driver/  driver offline p/ Windows antigo (INF) + instruções
 sdcard-kit/  kit pra copiar num microSD e deixar dentro do modem (leia o README de lá)
 ```
 

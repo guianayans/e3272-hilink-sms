@@ -24,6 +24,13 @@ chown root:wheel /usr/local/bin/modem4g-hlswitch
 chmod 4755 /usr/local/bin/modem4g-hlswitch
 echo "==> switcher setuid em /usr/local/bin/modem4g-hlswitch"
 
+# 1b) libusb embutido (se o pacote pré-compilado trouxe junto) -> dispensa Homebrew
+if [ -f "$HERE/libusb-1.0.0.dylib" ]; then
+  mkdir -p /usr/local/lib
+  cp "$HERE/libusb-1.0.0.dylib" /usr/local/lib/libusb-1.0.0.dylib
+  echo "==> libusb embutido instalado em /usr/local/lib"
+fi
+
 # 2) app em /Applications
 rm -rf /Applications/Modem4G.app
 cp -R "$APPSRC" /Applications/Modem4G.app

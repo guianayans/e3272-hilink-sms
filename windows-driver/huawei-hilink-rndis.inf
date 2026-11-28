@@ -1,0 +1,48 @@
+; huawei-hilink-rndis.inf
+; INF "de emergência" (best-effort) para o Huawei E3272/E3372 em HiLink no Windows.
+; Ele NÃO é um driver próprio: apenas diz ao Windows "para este modem, use o
+; driver RNDIS que você JÁ TEM embutido" (netrndis.inf / rndismp.sys).
+;
+; ORDEM RECOMENDADA no Windows antigo / sem internet:
+;   1) Deixe o CD virtual do PRÓPRIO modem instalar (driver oficial Huawei, offline).
+;   2) Se aparecer um dispositivo desconhecido, use este INF pelo Gerenciador de
+;      Dispositivos (Atualizar driver -> Procurar no computador -> esta pasta).
+;
+; Observação: em Windows 64-bit, um INF não assinado pode ser recusado pela
+; verificação de assinatura. Nesse caso, use o CD do modem (passo 1).
+
+[Version]
+Signature = "$Windows NT$"
+Class     = Net
+ClassGuid = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider  = %Provider%
+DriverVer = 01/01/2024,1.0.0.0
+
+[Manufacturer]
+%Mfg% = Models, NTamd64, NTx86
+
+[Models.NTamd64]
+%Dev% = RNDIS.NT, USB\VID_12D1&PID_14DB&MI_00
+%Dev% = RNDIS.NT, USB\VID_12D1&PID_14DC&MI_00
+%Dev% = RNDIS.NT, USB\VID_12D1&PID_14DB
+%Dev% = RNDIS.NT, USB\VID_12D1&PID_14DC
+
+[Models.NTx86]
+%Dev% = RNDIS.NT, USB\VID_12D1&PID_14DB&MI_00
+%Dev% = RNDIS.NT, USB\VID_12D1&PID_14DC&MI_00
+%Dev% = RNDIS.NT, USB\VID_12D1&PID_14DB
+%Dev% = RNDIS.NT, USB\VID_12D1&PID_14DC
+
+; Usa o driver RNDIS 6.0 embutido no próprio Windows:
+[RNDIS.NT]
+Include = netrndis.inf
+Needs   = usbrndis6.ndi
+
+[RNDIS.NT.Services]
+Include = netrndis.inf
+Needs   = usbrndis6.ndi.Services
+
+[Strings]
+Provider = "E3272 HiLink+SMS (comunidade)"
+Mfg      = "Huawei (HiLink)"
+Dev      = "Huawei E3272/E3372 HiLink (RNDIS)"
