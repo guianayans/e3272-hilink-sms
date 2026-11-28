@@ -34,6 +34,7 @@ fi
 # 2) app em /Applications
 rm -rf /Applications/Modem4G.app
 cp -R "$APPSRC" /Applications/Modem4G.app
+chmod +x /Applications/Modem4G.app/Contents/MacOS/* 2>/dev/null || true  # caso venha de FAT (sem +x)
 chown -R "$RUSER" /Applications/Modem4G.app
 codesign --force --deep -s - /Applications/Modem4G.app 2>/dev/null || true
 echo "==> Modem4G.app em /Applications"
