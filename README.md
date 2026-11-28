@@ -1,5 +1,7 @@
 # E3272 HiLink + SMS 🧟‍♂️⚡ ("Frankenmodem")
 
+<p align="center"><img src="docs/images/logo.png" width="128" alt="Modem4G"></p>
+
 Transforme um **Huawei E3272** (modem LTE Balong) num modem **totalmente desbloqueado**:
 **internet plug-and-play (HiLink/CDC-ECM) + WebUI + SMS**, com o **IMEI preservado**, funcionando no **macOS** (app nativo incluso) e no **Windows** (sem driver).
 
