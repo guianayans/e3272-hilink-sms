@@ -298,7 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
             + "<plist version=\"1.0\"><dict>\n"
             + "<key>Label</key><string>io.github.guianayans.modem4g.open</string>\n"
-            + "<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>-a</string><string>/Applications/Modem4G.app</string></array>\n"
+            + "<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-a</string><string>/Applications/Modem4G.app</string></array>\n"
             + "<key>LaunchEvents</key><dict><key>com.apple.iokit.matching</key><dict>\n"
             // SÓ o modo CD (7937): ele some depois do switch, então o app abre 1x por conexão
             // e NÃO reabre quando você fecha com o modem em HiLink.

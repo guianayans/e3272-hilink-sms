@@ -38,7 +38,7 @@ PLIST="$AGDIR/io.github.guianayans.modem4g.open.plist"
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>Label</key><string>io.github.guianayans.modem4g.open</string>
-<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>-a</string><string>/Applications/Modem4G.app</string></array>
+<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-a</string><string>/Applications/Modem4G.app</string></array>
 <key>LaunchEvents</key><dict><key>com.apple.iokit.matching</key><dict>
 <key>m4gcd</key><dict><key>IOProviderClass</key><string>IOUSBHostDevice</string><key>idVendor</key><integer>4817</integer><key>idProduct</key><integer>7937</integer></dict>
 </dict></dict>
