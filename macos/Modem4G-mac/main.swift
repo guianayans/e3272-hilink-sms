@@ -407,16 +407,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timer = t
         poll()
 
-        // pede permissão de Acessibilidade (necessária p/ auto-fechar o aviso de disco)
-        let axOpts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(axOpts)
-
         // Primeira vez: oferece configurar tudo (app em Aplicativos + ajudante + auto-abrir) com 1 prompt
         offerFirstRunSetup()
 
         watchModemRemoval()   // fecha o app quando o modem é desplugado
-        watchMounts()         // ejeta discos do modem p/ sumir o aviso "Disk Not Ejected Properly"
-        ejectModemDisks()
+        watchMounts()         // ejeta discos do modem (evita "Disk Not Ejected Properly")
+        startEjectBurst()     // ejeta o CD/cartão nos primeiros segundos -> mata o "disco ilegível" SEM pedir Acessibilidade
+    }
+
+    // Ejeta os discos do modem repetidamente por ~18s após abrir (pega o CD assim que aparece).
+    var ejectBurstCount = 0
+    func startEjectBurst() {
+        ejectBurstCount = 0
+        let t = Timer(timeInterval: 1.5, repeats: true) { [weak self] tm in
+            guard let self = self else { tm.invalidate(); return }
+            self.ejectModemDisks()
+            self.ejectBurstCount += 1
+            if self.ejectBurstCount >= 12 { tm.invalidate() }
+        }
+        RunLoop.main.add(t, forMode: .common)
     }
 
     func buildStatusStrip() -> NSView {
