@@ -186,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var infoLoaded = false
     var lastSwitchTry = Date.distantPast
     var helperCooldown = Date.distantPast
+    var pollFails = 0
 
     // Se o modem estiver em modo CD (1f01), roda o switcher setuid-root (contexto gráfico do app = funciona).
     // Na 1ª vez, se o ajudante não estiver instalado, pede autorização e se instala sozinho (sem Terminal).
@@ -392,7 +393,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.poll() }
+        let t = Timer(timeInterval: 3, repeats: true) { [weak self] _ in self?.poll() }
+        RunLoop.main.add(t, forMode: .common)   // continua pollando em 2º plano / durante resize e menus
+        timer = t
         poll()
 
         // pede permissão de Acessibilidade (necessária p/ auto-fechar o aviso de disco)
@@ -535,23 +538,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var req = URLRequest(url: url); req.timeoutInterval = 4; req.cachePolicy = .reloadIgnoringLocalCacheData
         URLSession.shared.dataTask(with: req) { d, _, _ in done(d.flatMap { String(data: $0, encoding: .utf8) }) }.resume()
     }
-    func netName(_ n: Int) -> String {
-        if n == 0 { return "—" }; if n <= 3 { return "2G (EDGE/GPRS)" }; if n < 19 { return "3G" }; return "4G LTE"
+    // Resolve 2G/3G/4G/5G preferindo CurrentNetworkTypeEx (o que o WebUI usa);
+    // cai pro CurrentNetworkType legado só se o Ex não vier.
+    func netLabels(ex: Int, legacy: Int) -> (short: String, long: String) {
+        if ex >= 1 {
+            if ex >= 111 { return ("5G", "5G NR") }
+            if ex >= 101 { return ("4G", "4G LTE") }
+            if ex >= 41  { return ("3G", "3G") }
+            if ex <= 3   { return ("2G", "2G (EDGE/GPRS)") }
+            return ("3G", "3G")
+        }
+        if legacy == 0 { return ("—", "—") }
+        if legacy <= 3 { return ("2G", "2G (EDGE/GPRS)") }
+        if legacy < 19 { return ("3G", "3G") }
+        return ("4G", "4G LTE")
     }
-    func netShort(_ n: Int) -> String { if n == 0 { return "—" }; if n <= 3 { return "2G" }; if n < 19 { return "3G" }; return "4G" }
 
     func poll() {
         fetch("/api/monitoring/status") { [weak self] s in
             guard let self = self else { return }
             DispatchQueue.main.async {
-                guard let s = s, let csS = xmlVal(s, "ConnectionStatus") else { self.offline(); return }
+                guard let s = s, let csS = xmlVal(s, "ConnectionStatus") else {
+                    self.pollFails += 1; if self.pollFails >= 2 { self.offline() }; return   // 1 falha isolada não pisca offline
+                }
+                self.pollFails = 0
                 let cs = Int(csS) ?? 0
                 let sig = Int(xmlVal(s, "SignalIcon") ?? "0") ?? 0
+                let ntEx = Int(xmlVal(s, "CurrentNetworkTypeEx") ?? "0") ?? 0
                 let nt = Int(xmlVal(s, "CurrentNetworkType") ?? "0") ?? 0
                 self.R["ip"]?.set(xmlVal(s, "WanIPAddress"))
                 self.R["strength"]?.set(xmlVal(s, "SignalStrength").map { $0 + "%" })
                 self.R["roam"]?.set(xmlVal(s, "RoamingStatus") == "1" ? "Sim" : "Não")
-                self.updateStatus(cs: cs, sig: sig, net: nt)
+                self.updateStatus(cs: cs, sig: sig, ex: ntEx, legacy: nt)
             }
         }
         fetch("/api/monitoring/traffic-statistics") { [weak self] s in
@@ -601,17 +619,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func updateStatus(cs: Int, sig: Int, net: Int) {
+    func updateStatus(cs: Int, sig: Int, ex: Int, legacy: Int) {
         let lvl = max(0, min(5, sig)); bars.level = lvl; bars2?.level = lvl
-        netLabel.stringValue = netShort(net)
-        R["type"]?.set(netName(net))
+        let (ns, nl) = netLabels(ex: ex, legacy: legacy)
+        netLabel.stringValue = ns
+        R["type"]?.set(nl)
         R["level"]?.set("\(lvl)/5")
         switch cs {
         case 901:
             dot.color = C_GREEN; bars.tint = C_GREEN; bars2?.tint = C_GREEN
             statusLabel.stringValue = "Conectado"; statusLabel.textColor = C_TXT; netLabel.textColor = C_ACC
             bigStatus.stringValue = "Conectado"; bigStatus.textColor = C_GREEN
-            bigSub.stringValue = "Dados móveis ativos · \(netName(net))"
+            bigSub.stringValue = "Dados móveis ativos · \(nl)"
         case 900, 905, 904:
             dot.color = C_YEL; bars.tint = C_YEL; bars2?.tint = C_YEL
             statusLabel.stringValue = "Conectando…"; statusLabel.textColor = C_TXT; netLabel.textColor = C_DIM
