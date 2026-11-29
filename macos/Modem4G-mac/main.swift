@@ -195,6 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var lastSwitchTry = Date.distantPast
     var helperCooldown = Date.distantPast
     var pollFails = 0
+    var everSawModem = false
 
     // Se o modem estiver em modo CD (1f01), roda o switcher setuid-root (contexto gráfico do app = funciona).
     // Na 1ª vez, se o ajudante não estiver instalado, pede autorização e se instala sozinho (sem Terminal).
@@ -619,7 +620,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let s = s, let csS = xmlVal(s, "ConnectionStatus") else {
                     self.pollFails += 1; if self.pollFails >= 2 { self.offline() }; return   // 1 falha isolada não pisca offline
                 }
-                self.pollFails = 0
+                self.pollFails = 0; self.everSawModem = true
                 let cs = Int(csS) ?? 0
                 let sig = Int(xmlVal(s, "SignalIcon") ?? "0") ?? 0
                 let ntEx = Int(xmlVal(s, "CurrentNetworkTypeEx") ?? "0") ?? 0
@@ -709,6 +710,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func offline() {
+        // Se já vimos o modem e ele sumiu do USB de vez, fecha o app (fallback do IOKit).
+        if everSawModem && !modemStillPresent() { NSApp.terminate(nil); return }
         dot.color = C_DIM; bars.level = 0; bars2?.level = 0
         statusLabel.stringValue = "Modem não encontrado"; statusLabel.textColor = C_DIM; netLabel.stringValue = "—"
         bigStatus.stringValue = "Offline"; bigStatus.textColor = C_DIM; bigSub.stringValue = "Procurando o modem…"
