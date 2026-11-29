@@ -421,10 +421,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bars.translatesAutoresizingMaskIntoConstraints = false
         let sig = NSStackView(views: [bars, netLabel]); sig.orientation = .horizontal; sig.spacing = 8; sig.alignment = .centerY
         sig.translatesAutoresizingMaskIntoConstraints = false
+        let smsPill = Pill("✉  SMS"); smsPill.onClick = { [weak self] in self?.openSMS() }
         let reloadPill = Pill("⟳  Atualizar"); reloadPill.onClick = { [weak self] in self?.poll() }
         connectPill = Pill("Conectar", fill: C_ACC.withAlphaComponent(0.16), color: C_ACC)
         connectPill.onClick = { [weak self] in self?.toggleData() }
-        [logo, bs, dot, statusLabel, sig, dataLabel, reloadPill, connectPill].forEach { strip.addSubview($0) }
+        [logo, bs, dot, statusLabel, sig, dataLabel, smsPill, reloadPill, connectPill].forEach { strip.addSubview($0) }
         NSLayoutConstraint.activate([
             line.leadingAnchor.constraint(equalTo: strip.leadingAnchor),
             line.trailingAnchor.constraint(equalTo: strip.trailingAnchor),
@@ -449,6 +450,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             connectPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 112),
             reloadPill.trailingAnchor.constraint(equalTo: connectPill.leadingAnchor, constant: -10),
             reloadPill.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            smsPill.trailingAnchor.constraint(equalTo: reloadPill.leadingAnchor, constant: -10),
+            smsPill.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
         ])
         return strip
     }
@@ -523,6 +526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let main = NSMenu(); let appItem = NSMenuItem(); main.addItem(appItem)
         let m = NSMenu()
         m.addItem(withTitle: "Atualizar", action: #selector(refresh), keyEquivalent: "r")
+        m.addItem(withTitle: "Mensagens (SMS)", action: #selector(openSMS), keyEquivalent: "m")
         let fs = m.addItem(withTitle: "Tela cheia", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fs.keyEquivalentModifierMask = [.command, .control]
         m.addItem(.separator())
@@ -531,6 +535,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appItem.submenu = m; NSApp.mainMenu = main
     }
     @objc func refresh() { poll() }
+
+    var smsWC: SMSWindowController?
+    @objc func openSMS() {
+        if smsWC == nil { smsWC = SMSWindowController() }
+        smsWC?.showWindow(nil)
+        smsWC?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     // ===== Networking =====
     func fetch(_ path: String, _ done: @escaping (String?) -> Void) {

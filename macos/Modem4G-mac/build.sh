@@ -22,7 +22,7 @@ clang "$HERE/install/modem4g-hlswitch.c" -o "$HERE/install/modem4g-hlswitch" \
 echo "==> install/modem4g-hlswitch compilado"
 
 # 3) compila o app (Swift/Cocoa) — AppKit + ApplicationServices (p/ fechar o diálogo de disco)
-swiftc "$HERE/main.swift" -o "$HERE/Modem4G" -O \
+swiftc "$HERE/main.swift" "$HERE/ModemClient.swift" "$HERE/SMSWindow.swift" -o "$HERE/Modem4G" -O \
   -framework Cocoa -framework ApplicationServices
 echo "==> binário Modem4G compilado"
 
