@@ -1,7 +1,7 @@
 import Cocoa
 
-// Janela de SMS: lista (recebidas/enviadas), detalhe, enviar/apagar/marcar lida.
-final class SMSWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
+// View de SMS embutível (usada na aba "Mensagens" do menu lateral e numa janela própria).
+final class SMSView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     private var box = 1                  // 1 = recebidas, 2 = enviadas
     private var msgs: [SMSMessage] = []
     private let table = NSTableView()
@@ -11,23 +11,12 @@ final class SMSWindowController: NSWindowController, NSTableViewDataSource, NSTa
     private let seg = NSSegmentedControl(labels: ["Recebidas", "Enviadas"], trackingMode: .selectOne, target: nil, action: nil)
     private let statusLbl = mkLabel("", 11.5, C_DIM, .regular)
 
-    convenience init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 580),
-                         styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                         backing: .buffered, defer: false)
-        w.title = "Mensagens (SMS)"
-        w.backgroundColor = C_BG
-        w.minSize = NSSize(width: 560, height: 440)
-        w.appearance = NSAppearance(named: .darkAqua)
-        self.init(window: w)
-        w.center()
-        buildUI()
-        reload()
-    }
+    override init(frame: NSRect) { super.init(frame: frame); build(); reload() }
+    required init?(coder: NSCoder) { fatalError() }
 
-    private func buildUI() {
-        guard let content = window?.contentView else { return }
-        content.wantsLayer = true; content.layer?.backgroundColor = C_BG.cgColor
+    private func build() {
+        wantsLayer = true; layer?.backgroundColor = C_BG.cgColor
+        translatesAutoresizingMaskIntoConstraints = false
 
         seg.selectedSegment = 0; seg.target = self; seg.action = #selector(switchBox)
         seg.translatesAutoresizingMaskIntoConstraints = false
@@ -65,36 +54,36 @@ final class SMSWindowController: NSWindowController, NSTableViewDataSource, NSTa
         send.bezelStyle = .rounded; send.keyEquivalent = "\r"; send.translatesAutoresizingMaskIntoConstraints = false
         statusLbl.translatesAutoresizingMaskIntoConstraints = false
 
-        for v in [header, scroll, dscroll, toField, msgField, send, statusLbl] { content.addSubview(v) }
+        for v in [header, scroll, dscroll, toField, msgField, send, statusLbl] { addSubview(v) }
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
-            header.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
-            header.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            header.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
 
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 10),
-            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
-            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
             scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 220),
 
             dscroll.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10),
-            dscroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
-            dscroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            dscroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            dscroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
             dscroll.heightAnchor.constraint(equalToConstant: 92),
 
             toField.topAnchor.constraint(equalTo: dscroll.bottomAnchor, constant: 10),
-            toField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
-            toField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            toField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            toField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
 
             send.topAnchor.constraint(equalTo: toField.bottomAnchor, constant: 8),
-            send.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            send.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
             send.widthAnchor.constraint(equalToConstant: 92),
             msgField.centerYAnchor.constraint(equalTo: send.centerYAnchor),
-            msgField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
+            msgField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
             msgField.trailingAnchor.constraint(equalTo: send.leadingAnchor, constant: -8),
 
             statusLbl.topAnchor.constraint(equalTo: send.bottomAnchor, constant: 8),
-            statusLbl.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
-            statusLbl.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -10),
+            statusLbl.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            statusLbl.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -12),
         ])
     }
 
@@ -164,5 +153,18 @@ final class SMSWindowController: NSWindowController, NSTableViewDataSource, NSTa
         if col?.identifier.rawValue == "u" { c.textColor = C_ACC }
         else { c.textColor = msgs[row].unread ? C_TXT : C_DIM }
         c.font = .systemFont(ofSize: 12, weight: msgs[row].unread ? .semibold : .regular)
+    }
+}
+
+// Janela própria opcional (hospeda a mesma SMSView).
+final class SMSWindowController: NSWindowController {
+    convenience init() {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 580),
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                         backing: .buffered, defer: false)
+        w.title = "Mensagens (SMS)"; w.backgroundColor = C_BG
+        w.minSize = NSSize(width: 560, height: 440); w.appearance = NSAppearance(named: .darkAqua)
+        self.init(window: w); w.center()
+        w.contentView = SMSView(frame: .zero)
     }
 }

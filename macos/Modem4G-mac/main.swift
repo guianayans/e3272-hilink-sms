@@ -1,8 +1,16 @@
 import Cocoa
 import ApplicationServices
+import IOKit
 
 // ===== Config =====
 let BASE = "http://192.168.1.1"
+
+// O modem (Huawei, idVendor 0x12D1) ainda está no USB? (usado p/ fechar o app ao desplugar)
+func modemStillPresent() -> Bool {
+    let p = Process(); p.launchPath = "/bin/sh"
+    p.arguments = ["-c", "ioreg -p IOUSB -l -w 0 2>/dev/null | grep -q '\"idVendor\" = 4817'"]
+    do { try p.run(); p.waitUntilExit(); return p.terminationStatus == 0 } catch { return true }
+}
 
 // ===== Helpers =====
 func xmlVal(_ s: String, _ tag: String) -> String? {
@@ -404,6 +412,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Primeira vez: oferece configurar tudo (app em Aplicativos + ajudante + auto-abrir) com 1 prompt
         offerFirstRunSetup()
+
+        watchModemRemoval()   // fecha o app quando o modem é desplugado
+        watchMounts()         // ejeta discos do modem p/ sumir o aviso "Disk Not Ejected Properly"
+        ejectModemDisks()
     }
 
     func buildStatusStrip() -> NSView {
@@ -542,6 +554,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         smsWC?.showWindow(nil)
         smsWC?.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // ===== Fecha o app quando o modem é desplugado =====
+    var modemRemovalIter: io_iterator_t = 0
+    func watchModemRemoval() {
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        IONotificationPortSetDispatchQueue(port, DispatchQueue.main)
+        guard let match = IOServiceMatching("IOUSBHostDevice") as NSMutableDictionary? else { return }
+        match["idVendor"] = 4817   // 0x12D1 Huawei
+        let cb: IOServiceMatchingCallback = { _, iter in
+            while IOIteratorNext(iter) != 0 {}            // consome os eventos (re-arma a notificação)
+            // Espera 2s: ignora a re-enumeração do switch CD→HiLink; só fecha se sumiu de vez.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                if !modemStillPresent() { NSApp.terminate(nil) }
+            }
+        }
+        var iter: io_iterator_t = 0
+        IOServiceAddMatchingNotification(port, kIOTerminatedNotification, match as CFDictionary, cb, nil, &iter)
+        while IOIteratorNext(iter) != 0 {}                // drena inicial (arma a notificação)
+        modemRemovalIter = iter
+    }
+
+    // ===== Ejeta os discos do modem (CD + cartão) p/ não aparecer "Disk Not Ejected Properly" =====
+    func watchMounts() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(volumeMounted(_:)), name: NSWorkspace.didMountNotification, object: nil)
+    }
+    @objc func volumeMounted(_ n: Notification) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.ejectModemDisks() }
+    }
+    func ejectModemDisks() {
+        let p = Process(); p.launchPath = "/bin/sh"
+        p.arguments = ["-c", "for d in $(diskutil list external physical 2>/dev/null | awk '/^\\/dev\\/disk/{print $1}'); do diskutil info \"$d\" 2>/dev/null | grep -qiE 'HUAWEI|TF CARD|E3272KIT' && diskutil eject \"$d\"; done"]
+        try? p.run()
     }
 
     // ===== Networking =====
