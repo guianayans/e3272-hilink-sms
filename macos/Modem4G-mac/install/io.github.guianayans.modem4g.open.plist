@@ -24,15 +24,6 @@
                 <key>idProduct</key>
                 <integer>7937</integer>
             </dict>
-            <key>modem4g-net</key>
-            <dict>
-                <key>IOProviderClass</key>
-                <string>IOUSBHostDevice</string>
-                <key>idVendor</key>
-                <integer>4817</integer>
-                <key>idProduct</key>
-                <integer>5339</integer>
-            </dict>
         </dict>
     </dict>
     <key>ThrottleInterval</key>

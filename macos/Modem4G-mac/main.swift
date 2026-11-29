@@ -291,9 +291,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             + "<key>Label</key><string>io.github.guianayans.modem4g.open</string>\n"
             + "<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>-a</string><string>/Applications/Modem4G.app</string></array>\n"
             + "<key>LaunchEvents</key><dict><key>com.apple.iokit.matching</key><dict>\n"
+            // SÓ o modo CD (7937): ele some depois do switch, então o app abre 1x por conexão
+            // e NÃO reabre quando você fecha com o modem em HiLink.
             + "<key>m4g-cd</key><dict><key>IOProviderClass</key><string>IOUSBHostDevice</string><key>idVendor</key><integer>4817</integer><key>idProduct</key><integer>7937</integer></dict>\n"
-            + "<key>m4g-db</key><dict><key>IOProviderClass</key><string>IOUSBHostDevice</string><key>idVendor</key><integer>4817</integer><key>idProduct</key><integer>5339</integer></dict>\n"
-            + "<key>m4g-dc</key><dict><key>IOProviderClass</key><string>IOUSBHostDevice</string><key>idVendor</key><integer>4817</integer><key>idProduct</key><integer>5340</integer></dict>\n"
             + "</dict></dict>\n"
             + "<key>ThrottleInterval</key><integer>5</integer>\n"
             + "</dict></plist>\n"
