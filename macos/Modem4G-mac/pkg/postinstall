@@ -1,0 +1,53 @@
+#!/bin/bash
+# postinstall do Modem4G.pkg — roda como ROOT dentro do Instalador do macOS.
+# Instala o ajudante setuid-root, liga o auto-abrir ao conectar o modem e abre o app.
+set +e
+
+APP="/Applications/Modem4G.app"
+# Segurança: se o Installer tiver relocado o bundle p/ outro lugar, traz de volta p/ /Applications.
+if [ ! -d "$APP" ]; then
+  SRC=$(/usr/bin/mdfind "kMDItemCFBundleIdentifier == 'io.github.guianayans.modem4g'" 2>/dev/null | /usr/bin/grep -m1 'Modem4G.app$')
+  if [ -n "$SRC" ] && [ -d "$SRC" ]; then
+    /bin/cp -R "$SRC" "$APP" && /usr/sbin/chown -R root:wheel "$APP"
+  fi
+fi
+
+HELPER="$APP/Contents/Resources/modem4g-hlswitch"
+/bin/mkdir -p /usr/local/bin
+/bin/cp "$HELPER" /usr/local/bin/modem4g-hlswitch
+/usr/sbin/chown root:wheel /usr/local/bin/modem4g-hlswitch
+/bin/chmod 4755 /usr/local/bin/modem4g-hlswitch
+
+# Prioriza o Wi-Fi no topo da ordem de serviços de rede (deixa o modem abaixo do Wi-Fi)
+WIFI=$(/usr/sbin/networksetup -listallnetworkservices 2>/dev/null | /usr/bin/grep -i 'wi-fi' | /usr/bin/grep -v '^\*' | /usr/bin/head -1)
+if [ -n "$WIFI" ]; then
+  OLDIFS="$IFS"
+  IFS='
+'
+  REST=$(/usr/sbin/networksetup -listallnetworkservices 2>/dev/null | /usr/bin/tail -n +2 | /usr/bin/grep -v '^\*' | /usr/bin/grep -vxF "$WIFI")
+  /usr/sbin/networksetup -ordernetworkservices "$WIFI" $REST
+  IFS="$OLDIFS"
+fi
+
+CUSER=$(/usr/bin/stat -f%Su /dev/console)
+CUID=$(/usr/bin/id -u "$CUSER")
+AGDIR="/Users/$CUSER/Library/LaunchAgents"
+PLIST="$AGDIR/io.github.guianayans.modem4g.open.plist"
+/bin/mkdir -p "$AGDIR"
+/bin/cat > "$PLIST" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>io.github.guianayans.modem4g.open</string>
+<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>-a</string><string>/Applications/Modem4G.app</string></array>
+<key>LaunchEvents</key><dict><key>com.apple.iokit.matching</key><dict>
+<key>m4gcd</key><dict><key>IOProviderClass</key><string>IOUSBHostDevice</string><key>idVendor</key><integer>4817</integer><key>idProduct</key><integer>7937</integer></dict>
+</dict></dict>
+<key>ThrottleInterval</key><integer>5</integer>
+</dict></plist>
+PL
+/usr/sbin/chown "$CUSER" "$PLIST"
+/bin/launchctl bootout "gui/$CUID/io.github.guianayans.modem4g.open" 2>/dev/null
+/bin/launchctl bootstrap "gui/$CUID" "$PLIST" 2>/dev/null
+# abre o app na sessão gráfica do usuário (ele já faz o switch do modem que estiver plugado)
+/bin/launchctl asuser "$CUID" /usr/bin/open -a /Applications/Modem4G.app 2>/dev/null
+exit 0
