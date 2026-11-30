@@ -77,8 +77,13 @@ enum Modem {
     }
 
     // ===== SMS =====
-    // Lista SMS. Re-tenta no erro 113017 ("SMS ocupado/não pronto", comum logo após reconectar o modem).
+    // Lista uma PÁGINA de SMS. Re-tenta no 113017 transiente (logo após reconectar).
+    // IMPORTANTE (descoberto por RE + teste 2026-11-30): o modem REJEITA ReadCount alto com
+    // erro 113017 de forma DETERMINÍSTICA — ReadCount<=50 funciona, >=80 sempre dá 113017.
+    // (Era ESSA a causa do "SMS não carrega no app": o reload usava ReadCount=100.)
+    // Por isso o default é 50 e NUNCA se deve passar count alto; para ler tudo use smsListAll (pagina).
     static func smsList(box: Int = 1, page: Int = 1, count: Int = 50, retries: Int = 5, _ done: @escaping ([SMSMessage]) -> Void) {
+        let count = min(count, 50)   // trava de segurança: acima de ~50 o modem devolve 113017
         let xml = "<PageIndex>\(page)</PageIndex><ReadCount>\(count)</ReadCount>"
                 + "<BoxType>\(box)</BoxType><SortType>0</SortType><Ascending>0</Ascending><UnreadPreferred>0</UnreadPreferred>"
         post("/api/sms/sms-list", xml: xml) { s in
@@ -91,6 +96,19 @@ enum Modem {
                 DispatchQueue.main.async { done(parseSMSList(s, box: box)) }
             }
         }
+    }
+
+    // Lê TODAS as mensagens de uma caixa, paginando em blocos de 50 (abaixo do limite do modem).
+    static func smsListAll(box: Int, pageSize: Int = 50, maxPages: Int = 20, _ done: @escaping ([SMSMessage]) -> Void) {
+        var all: [SMSMessage] = []
+        func fetchPage(_ page: Int) {
+            smsList(box: box, page: page, count: pageSize) { msgs in
+                all += msgs
+                if msgs.count >= pageSize && page < maxPages { fetchPage(page + 1) }
+                else { done(all) }
+            }
+        }
+        fetchPage(1)
     }
 
     static func parseSMSList(_ s: String?, box: Int) -> [SMSMessage] {

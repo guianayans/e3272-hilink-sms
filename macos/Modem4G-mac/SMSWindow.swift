@@ -136,8 +136,8 @@ final class SMSView: NSView {
 
     func reload() {
         statusLbl.stringValue = "Carregando…"
-        Modem.smsList(box: 1, count: 100) { [weak self] inbox in
-            Modem.smsList(box: 2, count: 100) { sent in
+        Modem.smsListAll(box: 1) { [weak self] inbox in
+            Modem.smsListAll(box: 2) { sent in
                 guard let self = self else { return }
                 var byPhone: [String: [SMSMessage]] = [:]
                 for m in inbox + sent { byPhone[m.phone.isEmpty ? "(sem número)" : m.phone, default: []].append(m) }
