@@ -543,11 +543,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         row("type", "Tecnologia", into: cSig)
         row("strength", "Intensidade", into: cSig)
         row("level", "Nível", into: cSig)
-        row("rsrp", "RSRP", into: cSig)
-        row("rssi", "RSSI", into: cSig)
-        row("sinr", "SINR", into: cSig)
-        row("band", "Banda", into: cSig)
-        row("cell", "Célula (Cell ID)", into: cSig)
         row("roam", "Roaming", into: cSig)
 
         // Dados
@@ -780,16 +775,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let s = s else { return }
             let name = xmlVal(s,"FullName") ?? xmlVal(s,"ShortName") ?? ""
             DispatchQueue.main.async { self?.R["op"]?.set(name) }
-        }
-        fetch("/api/device/signal") { [weak self] s in
-            guard let s = s else { return }
-            DispatchQueue.main.async {
-                self?.R["rsrp"]?.set(xmlVal(s, "rsrp"))
-                self?.R["rssi"]?.set(xmlVal(s, "rssi"))
-                self?.R["sinr"]?.set(xmlVal(s, "sinr"))
-                self?.R["band"]?.set(xmlVal(s, "band"))
-                self?.R["cell"]?.set(xmlVal(s, "cell_id"))
-            }
         }
         fetch("/api/dialup/mobile-dataswitch") { [weak self] s in
             guard let s = s, let v = xmlVal(s,"dataswitch") else { return }
