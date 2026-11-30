@@ -16,6 +16,8 @@ HELPER="$APP/Contents/Resources/modem4g-hlswitch"
 /bin/mkdir -p /usr/local/bin
 /bin/cp "$HELPER" /usr/local/bin/modem4g-hlswitch
 /usr/sbin/chown root:wheel /usr/local/bin/modem4g-hlswitch
+# hardened runtime: senão o macOS (Apple Silicon) MATA o binario setuid-root (exit 137)
+/usr/bin/codesign --force -s - --options runtime /usr/local/bin/modem4g-hlswitch 2>/dev/null
 /bin/chmod 4755 /usr/local/bin/modem4g-hlswitch
 
 # Prioriza o Wi-Fi no topo da ordem de serviços de rede (deixa o modem abaixo do Wi-Fi)
@@ -38,7 +40,7 @@ PLIST="$AGDIR/io.github.guianayans.modem4g.open.plist"
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>Label</key><string>io.github.guianayans.modem4g.open</string>
-<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-a</string><string>/Applications/Modem4G.app</string></array>
+<key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>/usr/local/bin/modem4g-hlswitch; pgrep -x Modem4G || open -a /Applications/Modem4G.app</string></array>
 <key>LaunchEvents</key><dict><key>com.apple.iokit.matching</key><dict>
 <key>m4gcd</key><dict><key>IOProviderClass</key><string>IOUSBHostDevice</string><key>idVendor</key><integer>4817</integer><key>idProduct</key><integer>7937</integer></dict>
 </dict></dict>

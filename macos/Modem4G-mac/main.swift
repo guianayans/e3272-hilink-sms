@@ -258,7 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Instala o ajudante embutido no app em /usr/local/bin como setuid-root (1 prompt do macOS).
     func installHelper() -> Bool {
         guard let src = Bundle.main.path(forResource: "modem4g-hlswitch", ofType: nil) else { return false }
-        let sh = "mkdir -p /usr/local/bin && cp '\(src)' /usr/local/bin/modem4g-hlswitch && chown root:wheel /usr/local/bin/modem4g-hlswitch && chmod 4755 /usr/local/bin/modem4g-hlswitch"
+        let sh = "mkdir -p /usr/local/bin && cp '\(src)' /usr/local/bin/modem4g-hlswitch && chown root:wheel /usr/local/bin/modem4g-hlswitch; codesign --force -s - --options runtime /usr/local/bin/modem4g-hlswitch; chmod 4755 /usr/local/bin/modem4g-hlswitch"
         let esc = sh.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         let p = Process()
         p.launchPath = "/usr/bin/osascript"
@@ -288,7 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let helperSrc = Bundle.main.path(forResource: "modem4g-hlswitch", ofType: nil) else { return }
         let appSrc = Bundle.main.bundlePath
         let user = NSUserName()
-        var sh = "mkdir -p /usr/local/bin && cp '\(helperSrc)' /usr/local/bin/modem4g-hlswitch && chown root:wheel /usr/local/bin/modem4g-hlswitch && chmod 4755 /usr/local/bin/modem4g-hlswitch"
+        var sh = "mkdir -p /usr/local/bin && cp '\(helperSrc)' /usr/local/bin/modem4g-hlswitch && chown root:wheel /usr/local/bin/modem4g-hlswitch; codesign --force -s - --options runtime /usr/local/bin/modem4g-hlswitch; chmod 4755 /usr/local/bin/modem4g-hlswitch"
         if !appSrc.hasPrefix("/Applications/") {
             sh += " && rm -rf /Applications/Modem4G.app && cp -R '\(appSrc)' /Applications/Modem4G.app && chown -R \(user) /Applications/Modem4G.app"
         }
@@ -315,7 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
             + "<plist version=\"1.0\"><dict>\n"
             + "<key>Label</key><string>io.github.guianayans.modem4g.open</string>\n"
-            + "<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-a</string><string>/Applications/Modem4G.app</string></array>\n"
+            + "<key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>/usr/local/bin/modem4g-hlswitch; pgrep -x Modem4G || open -a /Applications/Modem4G.app</string></array>\n"
             + "<key>LaunchEvents</key><dict><key>com.apple.iokit.matching</key><dict>\n"
             // SÓ o modo CD (7937): ele some depois do switch, então o app abre 1x por conexão
             // e NÃO reabre quando você fecha com o modem em HiLink.

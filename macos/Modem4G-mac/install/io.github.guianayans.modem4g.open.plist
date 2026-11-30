@@ -6,9 +6,9 @@
     <string>io.github.guianayans.modem4g.open</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/bin/open</string>
-        <string>-a</string>
-        <string>/Applications/Modem4G.app</string>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>/usr/local/bin/modem4g-hlswitch; pgrep -x Modem4G || open -a /Applications/Modem4G.app</string>
     </array>
     <key>LaunchEvents</key>
     <dict>

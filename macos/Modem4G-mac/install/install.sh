@@ -21,6 +21,8 @@ fi
 mkdir -p /usr/local/bin
 cp "$HERE/modem4g-hlswitch" /usr/local/bin/modem4g-hlswitch
 chown root:wheel /usr/local/bin/modem4g-hlswitch
+# hardened runtime: senão o macOS (Apple Silicon) mata o setuid-root (exit 137)
+codesign --force -s - --options runtime /usr/local/bin/modem4g-hlswitch 2>/dev/null
 chmod 4755 /usr/local/bin/modem4g-hlswitch
 echo "==> switcher setuid em /usr/local/bin/modem4g-hlswitch"
 
