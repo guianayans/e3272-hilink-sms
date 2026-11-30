@@ -427,8 +427,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         offerFirstRunSetup()
 
         watchModemRemoval()   // fecha o app quando o modem é desplugado
-        watchMounts()         // mantém o cartão DESMONTADO por padrão (acessa só pelo botão)
-        unmountSD()
 
         // Acessibilidade é OPCIONAL: só faz o aviso do CD sumir instantâneo (via "Ignorar").
         // Sem ela, o aviso some sozinho quando o modem troca pra HiLink. Pede no MÁX. 1 vez.
@@ -601,25 +599,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         modemRemovalIter = iter
     }
 
-    // ===== Cartão SD: desmontado por padrão; monta/abre só quando o usuário clica =====
-    var sdWanted = false
-    func watchMounts() {
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self, selector: #selector(volumeMounted(_:)), name: NSWorkspace.didMountNotification, object: nil)
-    }
-    @objc func volumeMounted(_ n: Notification) {
-        if sdWanted { return }   // usuário pediu acesso -> deixa montado
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.unmountSD() }
-    }
-    // Desmonta (mantém o disco presente, remontável) o cartão do modem.
-    func unmountSD() {
-        let p = Process(); p.launchPath = "/bin/sh"
-        p.arguments = ["-c", "for d in $(diskutil list external physical 2>/dev/null | awk '/^\\/dev\\/disk/{print $1}'); do diskutil info \"$d\" 2>/dev/null | grep -qiE 'HUAWEI|TF CARD' && diskutil unmountDisk \"$d\" 2>/dev/null; done"]
-        try? p.run()
-    }
-    // Botão: monta o cartão do modem e abre no Finder.
+    // ===== Cartão SD: o botão monta (se preciso) e abre no Finder. SEM auto-desmontar
+    //       (desmontar o disco fazia o modem re-enumerar -> loop de reabertura). =====
     @objc func mountAndOpenSD() {
-        sdWanted = true
         let p = Process(); p.launchPath = "/bin/sh"
         p.arguments = ["-c", "for d in $(diskutil list external physical 2>/dev/null | awk '/^\\/dev\\/disk/{print $1}'); do diskutil info \"$d\" 2>/dev/null | grep -qiE 'HUAWEI|TF CARD' && diskutil mountDisk \"$d\" 2>/dev/null; done; sleep 1; v=$(ls -d /Volumes/* 2>/dev/null | grep -iE 'E3272KIT' | head -1); [ -n \"$v\" ] && open \"$v\" || open /Volumes"]
         try? p.run()
