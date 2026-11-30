@@ -477,7 +477,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bars.translatesAutoresizingMaskIntoConstraints = false
         let sig = NSStackView(views: [bars, netLabel]); sig.orientation = .horizontal; sig.spacing = 8; sig.alignment = .centerY
         sig.translatesAutoresizingMaskIntoConstraints = false
-        let sdPill = Pill("SD Card"); sdPill.setSymbol("sdcard", "SD Card"); sdPill.onClick = { [weak self] in self?.mountAndOpenSD() }
+        let sdPill = Pill("Ejetar SD"); sdPill.setSymbol("eject.fill", "Ejetar SD"); sdPill.onClick = { [weak self] in self?.ejectSD() }
         let smsPill = Pill("✉  SMS"); smsPill.onClick = { [weak self] in self?.openSMS() }
         let reloadPill = Pill("⟳  Atualizar"); reloadPill.onClick = { [weak self] in self?.poll() }
         connectPill = Pill("Conectar", fill: C_ACC.withAlphaComponent(0.16), color: C_ACC)
@@ -543,6 +543,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         row("type", "Tecnologia", into: cSig)
         row("strength", "Intensidade", into: cSig)
         row("level", "Nível", into: cSig)
+        row("rsrp", "RSRP", into: cSig)
+        row("rssi", "RSSI", into: cSig)
+        row("sinr", "SINR", into: cSig)
+        row("band", "Banda", into: cSig)
+        row("cell", "Célula (Cell ID)", into: cSig)
         row("roam", "Roaming", into: cSig)
 
         // Dados
@@ -551,6 +556,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         row("sess", "Sessão", into: cData)
         row("month", "Mês atual", into: cData)
         row("total", "Total", into: cData)
+        let resetPill = Pill("↺  Resetar contador"); resetPill.onClick = { [weak self] in self?.resetData() }
+        cData.add(resetPill)
 
         // Dispositivo
         let cDev = Card("Dispositivo")
@@ -586,7 +593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let m = NSMenu()
         m.addItem(withTitle: "Atualizar", action: #selector(refresh), keyEquivalent: "r")
         m.addItem(withTitle: "Mensagens (SMS)", action: #selector(openSMS), keyEquivalent: "m")
-        m.addItem(withTitle: "Acessar cartão SD", action: #selector(mountAndOpenSD), keyEquivalent: "d")
+        m.addItem(withTitle: "Ejetar cartão SD", action: #selector(ejectSD), keyEquivalent: "d")
         let fs = m.addItem(withTitle: "Tela cheia", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fs.keyEquivalentModifierMask = [.command, .control]
         m.addItem(.separator())
@@ -687,10 +694,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // ===== Cartão SD: o botão monta (se preciso) e abre no Finder. SEM auto-desmontar
     //       (desmontar o disco fazia o modem re-enumerar -> loop de reabertura). =====
-    @objc func mountAndOpenSD() {
+    // Ejeta o cartão do modem com segurança (pra desplugar sem o aviso "Disk Not Ejected").
+    @objc func ejectSD() {
+        bigSub.stringValue = "Ejetando o cartão…"
         let p = Process(); p.launchPath = "/bin/sh"
-        p.arguments = ["-c", "for d in $(diskutil list external physical 2>/dev/null | awk '/^\\/dev\\/disk/{print $1}'); do diskutil info \"$d\" 2>/dev/null | grep -qiE 'HUAWEI|TF CARD' && diskutil mountDisk \"$d\" 2>/dev/null; done; sleep 1; v=$(ls -d /Volumes/* 2>/dev/null | grep -iE 'E3272KIT' | head -1); [ -n \"$v\" ] && open \"$v\" || open /Volumes"]
+        p.arguments = ["-c", "for d in $(diskutil list external physical 2>/dev/null | awk '/^\\/dev\\/disk/{print $1}'); do diskutil info \"$d\" 2>/dev/null | grep -qiE 'HUAWEI|TF CARD|E3272KIT' && diskutil eject \"$d\" 2>/dev/null; done"]
         try? p.run()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            let ok = (try? FileManager.default.contentsOfDirectory(atPath: "/Volumes").contains { $0.contains("E3272KIT") }) ?? false
+            self?.bigSub.stringValue = ok ? "Cartão ainda montado" : "Cartão ejetado — pode desplugar"
+        }
+    }
+
+    // Reseta o contador de tráfego do modem (sessão/mês/total).
+    @objc func resetData() {
+        Modem.post("/api/monitoring/clear-traffic", xml: "<ClearTraffic>1</ClearTraffic>") { [weak self] _ in
+            DispatchQueue.main.async { self?.bigSub.stringValue = "Contador de dados resetado"; self?.poll() }
+        }
     }
 
     // ===== Networking =====
@@ -760,6 +780,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let s = s else { return }
             let name = xmlVal(s,"FullName") ?? xmlVal(s,"ShortName") ?? ""
             DispatchQueue.main.async { self?.R["op"]?.set(name) }
+        }
+        fetch("/api/device/signal") { [weak self] s in
+            guard let s = s else { return }
+            DispatchQueue.main.async {
+                self?.R["rsrp"]?.set(xmlVal(s, "rsrp"))
+                self?.R["rssi"]?.set(xmlVal(s, "rssi"))
+                self?.R["sinr"]?.set(xmlVal(s, "sinr"))
+                self?.R["band"]?.set(xmlVal(s, "band"))
+                self?.R["cell"]?.set(xmlVal(s, "cell_id"))
+            }
         }
         fetch("/api/dialup/mobile-dataswitch") { [weak self] s in
             guard let s = s, let v = xmlVal(s,"dataswitch") else { return }
