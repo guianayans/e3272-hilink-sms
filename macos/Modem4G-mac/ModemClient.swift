@@ -26,39 +26,70 @@ func xmlUnescape(_ s: String) -> String {
 }
 
 enum Modem {
-    // GET simples
-    static func get(_ path: String, _ done: @escaping (String?) -> Void) {
-        guard let url = URL(string: BASE + path) else { done(nil); return }
-        var req = URLRequest(url: url); req.timeoutInterval = 8
-        URLSession.shared.dataTask(with: req) { d, _, _ in
-            done(d.flatMap { String(data: $0, encoding: .utf8) })
-        }.resume()
-    }
-
-    // POST com token de sessão (necessário p/ enviar/apagar SMS, trocar dados, etc.)
-    static func post(_ path: String, xml: String, _ done: @escaping (String?) -> Void) {
-        get("/api/webserver/SesTokInfo") { s in
-            let tok = s.flatMap { xmlVal($0, "TokInfo") } ?? ""
-            let ses = s.flatMap { xmlVal($0, "SesInfo") } ?? ""
-            guard let url = URL(string: BASE + path) else { done(nil); return }
-            var req = URLRequest(url: url); req.httpMethod = "POST"; req.timeoutInterval = 8
-            req.setValue(tok, forHTTPHeaderField: "__RequestVerificationToken")
-            if !ses.isEmpty { req.setValue("SessionID=" + ses, forHTTPHeaderField: "Cookie") }
-            req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
-            let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request>\(xml)</request>"
-            req.httpBody = body.data(using: .utf8)
-            URLSession.shared.dataTask(with: req) { d, _, _ in
-                done(d.flatMap { String(data: $0, encoding: .utf8) })
-            }.resume()
+    // IMPORTANTE: o webserver do modem é o mini_httpd/1.19 (2003), MUITO frágil. O URLSession/CFNetwork
+    // manda os headers e o corpo em pacotes TCP separados, e o mini_httpd responde erro 113017 nos POSTs
+    // de SMS. O curl manda tudo num pacote só e funciona 100%. Então falamos com o modem via /usr/bin/curl.
+    // Fila SERIAL: um curl por vez. O mini_httpd trava (113017) com requests concorrentes;
+    // serializando, o app se comporta como um curl isolado (que sempre funciona).
+    private static let q = DispatchQueue(label: "io.modem4g.http")
+    private static func curlRun(_ args: [String], _ done: @escaping (String?) -> Void) {
+        q.async {
+            let p = Process(); p.launchPath = "/usr/bin/curl"
+            p.arguments = ["-s", "--max-time", "9", "-H", "Connection: close"] + args
+            let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
+            do { try p.run() } catch { done(nil); return }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            let s = data.isEmpty ? nil : String(decoding: data, as: UTF8.self)   // lossy: nunca falha por byte inválido
+            done(s)   // callers já fazem DispatchQueue.main quando precisam
         }
     }
 
+    // GET simples (via curl)
+    static func get(_ path: String, _ done: @escaping (String?) -> Void) {
+        curlRun([BASE + path], done)
+    }
+
+    // POST. IMPORTANTE: neste E3272 o /api/webserver/SesTokInfo dá 100002 E, ao ser chamado,
+    // "liga" a exigência de token CSRF no modem (POSTs seguintes dão erro 113017). Por isso o 1º
+    // POST é SEMPRE direto (sem token). Só se o firmware responder com erro de token é que buscamos
+    // o SesTokInfo e repetimos — assim firmwares que exigem token continuam funcionando.
+    static func post(_ path: String, xml: String, _ done: @escaping (String?) -> Void) {
+        rawPost(path, xml: xml, token: "", cookie: "") { s in
+            if let s = s, s.contains("125003") {   // 125003 = token CSRF errado (113017 é "SMS ocupado", tratado com retry no smsList)
+                get("/api/webserver/SesTokInfo") { t in
+                    let tok = t.flatMap { xmlVal($0, "TokInfo") } ?? ""
+                    let ses = t.flatMap { xmlVal($0, "SesInfo") } ?? ""
+                    if tok.isEmpty { done(s) }
+                    else { rawPost(path, xml: xml, token: tok, cookie: ses.isEmpty ? "" : "SessionID=" + ses, done) }
+                }
+            } else { done(s) }
+        }
+    }
+    private static func rawPost(_ path: String, xml: String, token: String, cookie: String, _ done: @escaping (String?) -> Void) {
+        var args = ["-H", "Content-Type: text/xml"]
+        if !token.isEmpty { args += ["-H", "__RequestVerificationToken: " + token] }
+        if !cookie.isEmpty { args += ["-H", "Cookie: " + cookie] }
+        // --data-binary com @- (stdin) seria mais seguro, mas args do Process não passam por shell,
+        // então o corpo literal é seguro aqui. É o conteúdo do próprio usuário (texto do SMS).
+        args += ["--data-binary", "<?xml version=\"1.0\"?><request>\(xml)</request>", BASE + path]
+        curlRun(args, done)
+    }
+
     // ===== SMS =====
-    static func smsList(box: Int = 1, page: Int = 1, count: Int = 50, _ done: @escaping ([SMSMessage]) -> Void) {
+    // Lista SMS. Re-tenta no erro 113017 ("SMS ocupado/não pronto", comum logo após reconectar o modem).
+    static func smsList(box: Int = 1, page: Int = 1, count: Int = 50, retries: Int = 5, _ done: @escaping ([SMSMessage]) -> Void) {
         let xml = "<PageIndex>\(page)</PageIndex><ReadCount>\(count)</ReadCount>"
                 + "<BoxType>\(box)</BoxType><SortType>0</SortType><Ascending>0</Ascending><UnreadPreferred>0</UnreadPreferred>"
         post("/api/sms/sms-list", xml: xml) { s in
-            DispatchQueue.main.async { done(parseSMSList(s, box: box)) }
+            let busy = (s ?? "").contains("113017") || (s ?? "").contains("113018") || (s ?? "").contains("100005")
+            if busy && retries > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+                    smsList(box: box, page: page, count: count, retries: retries - 1, done)
+                }
+            } else {
+                DispatchQueue.main.async { done(parseSMSList(s, box: box)) }
+            }
         }
     }
 

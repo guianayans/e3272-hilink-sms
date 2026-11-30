@@ -10,13 +10,15 @@ final class ClickableView: NSView {
 final class SMSView: NSView {
     private var convos: [(phone: String, msgs: [SMSMessage])] = []
     private var selected = -1
+    private var selectedPhone: String?          // seleção robusta por número (sobrevive ao reload)
+    private var pending: Set<String> = []        // conversas criadas em "Nova" ainda sem msg no servidor
     private let convoStack = NSStackView()
     private let bubbleStack = NSStackView()
     private var bubbleScroll: NSScrollView!
     private let headerName = mkLabel("Mensagens", 15, C_TXT, .bold)
     private let msgField = NSTextField()
     private let statusLbl = mkLabel("", 11, C_DIM, .regular)
-    private let emptyLbl = mkLabel("Selecione uma conversa à esquerda", 13, C_DIM, .regular)
+    private let emptyLbl = mkLabel("Selecione uma conversa à esquerda.\nSe a lista não carregar, use “Abrir SMS no navegador”.", 13, C_DIM, .regular)
 
     override init(frame: NSRect) { super.init(frame: frame); build(); reload() }
     required init?(coder: NSCoder) { fatalError() }
@@ -31,13 +33,17 @@ final class SMSView: NSView {
         let leftHdr = mkLabel("Conversas", 13, C_DIM, .bold)
         let newBtn = NSButton(title: "Nova", target: self, action: #selector(newConvo))
         newBtn.bezelStyle = .rounded; newBtn.translatesAutoresizingMaskIntoConstraints = false
+        // Saída confiável: o firmware do modem (mini_httpd 2003) às vezes trava os POSTs de SMS;
+        // a WebUI do próprio modem lê SMS de forma estável.
+        let webBtn = NSButton(title: "🌐  Abrir SMS no navegador", target: self, action: #selector(openWebSMS))
+        webBtn.bezelStyle = .rounded; webBtn.controlSize = .large; webBtn.translatesAutoresizingMaskIntoConstraints = false
         convoStack.orientation = .vertical; convoStack.alignment = .leading; convoStack.spacing = 2
         convoStack.translatesAutoresizingMaskIntoConstraints = false
         let cScrollDoc = FlippedView(); cScrollDoc.translatesAutoresizingMaskIntoConstraints = false
         cScrollDoc.addSubview(convoStack)
         let cScroll = NSScrollView(); cScroll.drawsBackground = false; cScroll.hasVerticalScroller = true
         cScroll.documentView = cScrollDoc; cScroll.translatesAutoresizingMaskIntoConstraints = false
-        [leftHdr, newBtn, cScroll].forEach { left.addSubview($0) }
+        [leftHdr, newBtn, cScroll, webBtn].forEach { left.addSubview($0) }
         NSLayoutConstraint.activate([
             leftHdr.topAnchor.constraint(equalTo: left.topAnchor, constant: 14),
             leftHdr.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 16),
@@ -46,7 +52,10 @@ final class SMSView: NSView {
             cScroll.topAnchor.constraint(equalTo: leftHdr.bottomAnchor, constant: 10),
             cScroll.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             cScroll.trailingAnchor.constraint(equalTo: left.trailingAnchor),
-            cScroll.bottomAnchor.constraint(equalTo: left.bottomAnchor),
+            cScroll.bottomAnchor.constraint(equalTo: webBtn.topAnchor, constant: -8),
+            webBtn.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 10),
+            webBtn.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -10),
+            webBtn.bottomAnchor.constraint(equalTo: left.bottomAnchor, constant: -12),
             cScrollDoc.widthAnchor.constraint(equalTo: cScroll.contentView.widthAnchor),
             convoStack.topAnchor.constraint(equalTo: cScrollDoc.topAnchor),
             convoStack.leadingAnchor.constraint(equalTo: cScrollDoc.leadingAnchor),
@@ -64,6 +73,7 @@ final class SMSView: NSView {
         bubbleScroll = NSScrollView(); bubbleScroll.drawsBackground = false; bubbleScroll.hasVerticalScroller = true
         bubbleScroll.documentView = bDoc; bubbleScroll.translatesAutoresizingMaskIntoConstraints = false
         emptyLbl.translatesAutoresizingMaskIntoConstraints = false
+        emptyLbl.maximumNumberOfLines = 0; emptyLbl.alignment = .center
         msgField.placeholderString = "Mensagem…"; msgField.font = .systemFont(ofSize: 13)
         msgField.translatesAutoresizingMaskIntoConstraints = false
         let send = NSButton(title: "Enviar", target: self, action: #selector(sendMsg))
@@ -127,10 +137,20 @@ final class SMSView: NSView {
                 for m in inbox + sent { byPhone[m.phone.isEmpty ? "(sem número)" : m.phone, default: []].append(m) }
                 self.convos = byPhone.map { (phone: $0.key, msgs: $0.value.sorted { $0.date < $1.date }) }
                     .sorted { ($0.msgs.last?.date ?? "") > ($1.msgs.last?.date ?? "") }
+                // mantém conversas novas (criadas em "Nova") que ainda não têm mensagem no servidor
+                for p in self.pending where !self.convos.contains(where: { $0.phone == p }) {
+                    self.convos.insert((phone: p, msgs: []), at: 0)
+                }
                 self.rebuildConvos()
                 self.statusLbl.stringValue = self.convos.isEmpty ? "Nenhuma conversa." : "\(self.convos.count) conversa(s)"
-                if self.convos.isEmpty { self.selected = -1; self.showThread() }
-                else { self.selectConvo(self.selected < 0 ? 0 : min(self.selected, self.convos.count - 1)) }
+                // restaura a seleção pelo NÚMERO (não pelo índice), senão fica selecionada a conversa que o usuário abriu
+                if let sp = self.selectedPhone, let idx = self.convos.firstIndex(where: { $0.phone == sp }) {
+                    self.selectConvo(idx)
+                } else if self.selectedPhone == nil, !self.convos.isEmpty {
+                    self.selectConvo(0)
+                } else {
+                    self.showThread()
+                }
             }
         }
     }
@@ -166,8 +186,8 @@ final class SMSView: NSView {
     }
 
     private func selectConvo(_ i: Int) {
-        guard i >= 0, i < convos.count else { selected = -1; showThread(); return }
-        selected = i
+        guard i >= 0, i < convos.count else { selected = -1; selectedPhone = nil; showThread(); return }
+        selected = i; selectedPhone = convos[i].phone
         rebuildConvos()   // atualiza o highlight
         headerName.stringValue = convos[i].phone
         showThread()
@@ -222,15 +242,23 @@ final class SMSView: NSView {
         if a.runModal() == .alertFirstButtonReturn {
             let phone = f.stringValue.trimmingCharacters(in: .whitespaces)
             if !phone.isEmpty {
+                pending.insert(phone)
                 if let idx = convos.firstIndex(where: { $0.phone == phone }) { selectConvo(idx) }
-                else { convos.insert((phone: phone, msgs: []), at: 0); rebuildConvos(); selectConvo(0) }
+                else { convos.insert((phone: phone, msgs: []), at: 0); selectConvo(0) }
             }
         }
     }
 
+    // Abre a WebUI de SMS do modem no navegador (leitura/escrita de SMS estável).
+    @objc private func openWebSMS() {
+        for u in ["http://192.168.1.1/html/smsinbox.html", "http://192.168.1.1/html/index.html", "http://192.168.1.1"] {
+            if let url = URL(string: u) { NSWorkspace.shared.open(url); break }
+        }
+    }
+
     @objc private func sendMsg() {
-        guard selected >= 0, selected < convos.count else { statusLbl.stringValue = "Selecione/crie uma conversa."; return }
-        let to = convos[selected].phone
+        let to = selectedPhone ?? (selected >= 0 && selected < convos.count ? convos[selected].phone : "")
+        guard !to.isEmpty else { statusLbl.stringValue = "Selecione ou crie uma conversa (botão Nova)."; return }
         let body = msgField.stringValue
         guard !body.isEmpty else { return }
         statusLbl.stringValue = "Enviando…"

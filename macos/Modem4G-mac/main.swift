@@ -450,6 +450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             contentContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         selectSection(0)
+        if ProcessInfo.processInfo.environment["M4G_SMS"] != nil { selectSection(1) }   // teste: abre direto em Mensagens
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         let t = Timer(timeInterval: 3, repeats: true) { [weak self] _ in self?.poll() }
@@ -742,10 +743,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // ===== Networking =====
+    // Tudo passa pela MESMA fila serial (Modem.get via curl): o mini_httpd do modem trava
+    // (erro 113017 na SMS) se receber requests concorrentes. Serializando, nunca floda.
     func fetch(_ path: String, _ done: @escaping (String?) -> Void) {
-        guard let url = URL(string: BASE + path) else { done(nil); return }
-        var req = URLRequest(url: url); req.timeoutInterval = 4; req.cachePolicy = .reloadIgnoringLocalCacheData
-        URLSession.shared.dataTask(with: req) { d, _, _ in done(d.flatMap { String(data: $0, encoding: .utf8) }) }.resume()
+        Modem.get(path, done)
     }
     // Resolve 2G/3G/4G/5G preferindo CurrentNetworkTypeEx (o que o WebUI usa);
     // cai pro CurrentNetworkType legado só se o Ex não vier.
@@ -871,18 +872,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func toggleData() {
         let target = !dataOn
-        fetch("/api/webserver/SesTokInfo") { [weak self] s in
-            guard let s = s, let tok = xmlVal(s, "TokInfo") else { return }
-            let ses = xmlVal(s, "SesInfo") ?? ""
-            guard let url = URL(string: BASE + "/api/dialup/mobile-dataswitch") else { return }
-            var req = URLRequest(url: url); req.httpMethod = "POST"
-            req.setValue(tok, forHTTPHeaderField: "__RequestVerificationToken")
-            if !ses.isEmpty { req.setValue("SessionID=" + ses, forHTTPHeaderField: "Cookie") }
-            req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
-            req.httpBody = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><dataswitch>\(target ? 1 : 0)</dataswitch></request>".data(using: .utf8)
-            URLSession.shared.dataTask(with: req) { _, _, _ in
-                DispatchQueue.main.async { self?.setDataState(target); self?.poll() }
-            }.resume()
+        // Usa o transporte serializado (Modem.post, via curl) — não chama SesTokInfo (que trava o modem).
+        Modem.post("/api/dialup/mobile-dataswitch", xml: "<dataswitch>\(target ? 1 : 0)</dataswitch>") { [weak self] _ in
+            DispatchQueue.main.async { self?.setDataState(target); self?.poll() }
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
