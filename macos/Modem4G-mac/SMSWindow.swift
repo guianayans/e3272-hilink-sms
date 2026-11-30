@@ -205,7 +205,10 @@ final class SMSView: NSView {
         emptyLbl.isHidden = true
         for m in convos[selected].msgs {
             let sent = (m.box == 2)
-            bubbleStack.addArrangedSubview(makeBubble(m.content, time: hhmm(m.date), sent: sent))
+            let b = makeBubble(m.content, time: hhmm(m.date), sent: sent)
+            bubbleStack.addArrangedSubview(b)
+            // largura só pode referenciar o bubbleStack DEPOIS de estar no stack (senão crash: sem ancestral comum)
+            b.widthAnchor.constraint(equalTo: bubbleStack.widthAnchor).isActive = true
             if m.unread { Modem.smsSetRead(index: m.index) { _ in } }
         }
         DispatchQueue.main.async { [weak self] in
@@ -225,7 +228,6 @@ final class SMSView: NSView {
         [txt, t].forEach { bg.addSubview($0) }
         rowV.addSubview(bg)
         NSLayoutConstraint.activate([
-            rowV.widthAnchor.constraint(equalTo: bubbleStack.widthAnchor),
             txt.topAnchor.constraint(equalTo: bg.topAnchor, constant: 7),
             txt.leadingAnchor.constraint(equalTo: bg.leadingAnchor, constant: 11),
             txt.trailingAnchor.constraint(equalTo: bg.trailingAnchor, constant: -11),
