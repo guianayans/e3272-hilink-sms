@@ -412,10 +412,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         watchModemRemoval()   // fecha o app quando o modem é desplugado
 
-        // Pede Acessibilidade (1x). Com ela concedida, o app auto-clica "Ignorar" no aviso do
-        // CD do modem -> some o "disco ilegível" E o cartão continua acessível (NADA é ejetado).
-        let axOpts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(axOpts)
+        // Acessibilidade é OPCIONAL: só faz o aviso do CD sumir instantâneo (via "Ignorar").
+        // Sem ela, o aviso some sozinho quando o modem troca pra HiLink. Pede no MÁX. 1 vez.
+        if !AXIsProcessTrusted() && !UserDefaults.standard.bool(forKey: "m4g.axAsked") {
+            UserDefaults.standard.set(true, forKey: "m4g.axAsked")
+            let axOpts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(axOpts)
+        }
     }
 
     func buildStatusStrip() -> NSView {
