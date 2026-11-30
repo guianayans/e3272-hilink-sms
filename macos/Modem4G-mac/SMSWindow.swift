@@ -6,6 +6,34 @@ final class ClickableView: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
 
+// Agenda simples de contatos: número -> nome, persistida em ~/Library/Application Support/Modem4G/contacts.json
+enum Contacts {
+    private static let fileURL: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser
+        let dir = base.appendingPathComponent("Modem4G", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("contacts.json")
+    }()
+    static var map: [String: String] = {
+        guard let d = try? Data(contentsOf: fileURL),
+              let m = try? JSONDecoder().decode([String: String].self, from: d) else { return [:] }
+        return m
+    }()
+    static func save() { if let d = try? JSONEncoder().encode(map) { try? d.write(to: fileURL) } }
+    // Chave normalizada: só dígitos (junta "+5562..." e "5562..."); remetentes alfanuméricos (ex. "Vivo") ficam como estão.
+    static func key(_ phone: String) -> String { let d = phone.filter { $0.isNumber }; return d.isEmpty ? phone : d }
+    static func name(_ phone: String) -> String? {
+        let n = map[key(phone)]; return (n?.isEmpty ?? true) ? nil : n
+    }
+    static func display(_ phone: String) -> String { name(phone) ?? phone }
+    static func set(_ phone: String, _ name: String) {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { map.removeValue(forKey: key(phone)) } else { map[key(phone)] = t }
+        save()
+    }
+}
+
 // Aba Mensagens estilo WhatsApp: conversas à esquerda, balões à direita, campo de envio embaixo.
 final class SMSView: NSView {
     private var convos: [(phone: String, msgs: [SMSMessage])] = []
@@ -16,6 +44,7 @@ final class SMSView: NSView {
     private let bubbleStack = NSStackView()
     private var bubbleScroll: NSScrollView!
     private let headerName = mkLabel("Mensagens", 15, C_TXT, .bold)
+    private let editBtn = NSButton(title: "✏︎", target: nil, action: nil)
     private let msgField = NSTextField()
     private let statusLbl = mkLabel("", 11, C_DIM, .regular)
     private let emptyLbl = mkLabel("Selecione uma conversa à esquerda.", 13, C_DIM, .regular)
@@ -85,11 +114,17 @@ final class SMSView: NSView {
         let send = NSButton(title: "Enviar", target: self, action: #selector(sendMsg))
         send.bezelStyle = .rounded; send.keyEquivalent = "\r"; send.translatesAutoresizingMaskIntoConstraints = false
         statusLbl.translatesAutoresizingMaskIntoConstraints = false; headerName.translatesAutoresizingMaskIntoConstraints = false
-        [headerName, hdrLine, bubbleScroll, emptyLbl, msgField, send, statusLbl].forEach { right.addSubview($0) }
+        // Botão de renomear/salvar contato (aparece quando há conversa selecionada)
+        editBtn.bezelStyle = .rounded; editBtn.isBordered = false; editBtn.font = .systemFont(ofSize: 15)
+        editBtn.toolTip = "Renomear contato"; editBtn.target = self; editBtn.action = #selector(renameContact)
+        editBtn.translatesAutoresizingMaskIntoConstraints = false; editBtn.isHidden = true
+        [headerName, editBtn, hdrLine, bubbleScroll, emptyLbl, msgField, send, statusLbl].forEach { right.addSubview($0) }
         NSLayoutConstraint.activate([
             headerName.topAnchor.constraint(equalTo: right.topAnchor, constant: 14),
             headerName.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 18),
-            headerName.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -18),
+            editBtn.centerYAnchor.constraint(equalTo: headerName.centerYAnchor),
+            editBtn.leadingAnchor.constraint(equalTo: headerName.trailingAnchor, constant: 6),
+            editBtn.trailingAnchor.constraint(lessThanOrEqualTo: right.trailingAnchor, constant: -18),
             hdrLine.topAnchor.constraint(equalTo: headerName.bottomAnchor, constant: 12),
             hdrLine.leadingAnchor.constraint(equalTo: right.leadingAnchor),
             hdrLine.trailingAnchor.constraint(equalTo: right.trailingAnchor), hdrLine.heightAnchor.constraint(equalToConstant: 1),
@@ -139,9 +174,15 @@ final class SMSView: NSView {
         Modem.smsListAll(box: 1) { [weak self] inbox in
             Modem.smsListAll(box: 2) { sent in
                 guard let self = self else { return }
-                var byPhone: [String: [SMSMessage]] = [:]
-                for m in inbox + sent { byPhone[m.phone.isEmpty ? "(sem número)" : m.phone, default: []].append(m) }
-                self.convos = byPhone.map { (phone: $0.key, msgs: $0.value.sorted { $0.date < $1.date }) }
+                var byPhone: [String: [SMSMessage]] = [:]   // chave normalizada -> msgs
+                var disp: [String: String] = [:]            // chave -> número a exibir (prefere a forma mais completa)
+                for m in inbox + sent {
+                    let raw = m.phone.isEmpty ? "(sem número)" : m.phone
+                    let k = Contacts.key(raw)
+                    byPhone[k, default: []].append(m)
+                    if disp[k] == nil || raw.count > disp[k]!.count { disp[k] = raw }   // ex.: "+5562..." vence "5562..."
+                }
+                self.convos = byPhone.map { (phone: disp[$0.key] ?? $0.key, msgs: $0.value.sorted { $0.date < $1.date }) }
                     .sorted { ($0.msgs.last?.date ?? "") > ($1.msgs.last?.date ?? "") }
                 // mantém conversas novas (criadas em "Nova") que ainda não têm mensagem no servidor
                 for p in self.pending where !self.convos.contains(where: { $0.phone == p }) {
@@ -168,7 +209,8 @@ final class SMSView: NSView {
             r.wantsLayer = true
             r.layer?.backgroundColor = (i == selected ? C_PANEL2 : NSColor.clear).cgColor
             let unread = c.msgs.contains { $0.unread }
-            let name = mkLabel(c.phone, 13, C_TXT, unread ? .bold : .semibold)
+            let name = mkLabel(Contacts.display(c.phone), 13, C_TXT, unread ? .bold : .semibold)
+            name.lineBreakMode = .byTruncatingTail; name.maximumNumberOfLines = 1
             let last = c.msgs.last
             let prev = mkLabel((last?.content ?? "").replacingOccurrences(of: "\n", with: " "), 11.5, C_DIM, .regular)
             prev.lineBreakMode = .byTruncatingTail; prev.maximumNumberOfLines = 1
@@ -192,10 +234,12 @@ final class SMSView: NSView {
     }
 
     private func selectConvo(_ i: Int) {
-        guard i >= 0, i < convos.count else { selected = -1; selectedPhone = nil; showThread(); return }
+        guard i >= 0, i < convos.count else { selected = -1; selectedPhone = nil; editBtn.isHidden = true; showThread(); return }
         selected = i; selectedPhone = convos[i].phone
         rebuildConvos()   // atualiza o highlight
-        headerName.stringValue = convos[i].phone
+        headerName.stringValue = Contacts.display(convos[i].phone)
+        headerName.toolTip = convos[i].phone     // número sempre acessível
+        editBtn.isHidden = false
         showThread()
     }
 
@@ -258,6 +302,25 @@ final class SMSView: NSView {
     }
 
     @objc private func doReload() { reload() }
+
+    // Renomear / salvar contato para o número da conversa selecionada.
+    @objc private func renameContact() {
+        guard selected >= 0, selected < convos.count else { return }
+        let phone = convos[selected].phone
+        let a = NSAlert()
+        a.messageText = "Nome do contato"
+        a.informativeText = "Número: \(phone)\nDeixe em branco para voltar a mostrar o número."
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        f.stringValue = Contacts.name(phone) ?? ""
+        a.accessoryView = f
+        a.addButton(withTitle: "Salvar"); a.addButton(withTitle: "Cancelar")
+        a.window.initialFirstResponder = f
+        if a.runModal() == .alertFirstButtonReturn {
+            Contacts.set(phone, f.stringValue)
+            headerName.stringValue = Contacts.display(phone)
+            rebuildConvos()
+        }
+    }
 
     // Fallback: abre a WebUI de SMS do modem no navegador.
     @objc private func openWebSMS() {
