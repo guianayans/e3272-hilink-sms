@@ -25,6 +25,6 @@ pkgbuild --analyze --root "$ROOT" "$CPL" >/dev/null
 /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$CPL"
 
 pkgbuild --root "$ROOT" --component-plist "$CPL" --scripts "$HERE/pkg" \
-  --identifier io.github.guianayans.modem4g --version 1.1 --install-location / "$OUT"
+  --identifier io.github.guianayans.modem4g --version 2.9 --install-location / "$OUT"
 rm -rf "$TMP"
 echo "✅ Gerado: $OUT"

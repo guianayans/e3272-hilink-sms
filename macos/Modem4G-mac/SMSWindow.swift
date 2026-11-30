@@ -18,7 +18,7 @@ final class SMSView: NSView {
     private let headerName = mkLabel("Mensagens", 15, C_TXT, .bold)
     private let msgField = NSTextField()
     private let statusLbl = mkLabel("", 11, C_DIM, .regular)
-    private let emptyLbl = mkLabel("Selecione uma conversa à esquerda.\nSe a lista não carregar, use “Abrir SMS no navegador”.", 13, C_DIM, .regular)
+    private let emptyLbl = mkLabel("Selecione uma conversa à esquerda.", 13, C_DIM, .regular)
 
     override init(frame: NSRect) { super.init(frame: frame); build(); reload() }
     required init?(coder: NSCoder) { fatalError() }
@@ -33,22 +33,28 @@ final class SMSView: NSView {
         let leftHdr = mkLabel("Conversas", 13, C_DIM, .bold)
         let newBtn = NSButton(title: "Nova", target: self, action: #selector(newConvo))
         newBtn.bezelStyle = .rounded; newBtn.translatesAutoresizingMaskIntoConstraints = false
-        // Saída confiável: o firmware do modem (mini_httpd 2003) às vezes trava os POSTs de SMS;
-        // a WebUI do próprio modem lê SMS de forma estável.
-        let webBtn = NSButton(title: "🌐  Abrir SMS no navegador", target: self, action: #selector(openWebSMS))
-        webBtn.bezelStyle = .rounded; webBtn.controlSize = .large; webBtn.translatesAutoresizingMaskIntoConstraints = false
+        // Atualizar: recarrega a lista nativa (útil se o modem travou um POST transiente e já voltou).
+        let refreshBtn = NSButton(title: "↻", target: self, action: #selector(doReload))
+        refreshBtn.bezelStyle = .rounded; refreshBtn.translatesAutoresizingMaskIntoConstraints = false
+        refreshBtn.toolTip = "Atualizar mensagens"
+        // Fallback discreto: se precisar, abre a WebUI de SMS do modem no navegador.
+        let webBtn = NSButton(title: "Abrir no navegador", target: self, action: #selector(openWebSMS))
+        webBtn.bezelStyle = .inline; webBtn.controlSize = .small; webBtn.isBordered = false
+        webBtn.contentTintColor = C_DIM; webBtn.translatesAutoresizingMaskIntoConstraints = false
         convoStack.orientation = .vertical; convoStack.alignment = .leading; convoStack.spacing = 2
         convoStack.translatesAutoresizingMaskIntoConstraints = false
         let cScrollDoc = FlippedView(); cScrollDoc.translatesAutoresizingMaskIntoConstraints = false
         cScrollDoc.addSubview(convoStack)
         let cScroll = NSScrollView(); cScroll.drawsBackground = false; cScroll.hasVerticalScroller = true
         cScroll.documentView = cScrollDoc; cScroll.translatesAutoresizingMaskIntoConstraints = false
-        [leftHdr, newBtn, cScroll, webBtn].forEach { left.addSubview($0) }
+        [leftHdr, newBtn, refreshBtn, cScroll, webBtn].forEach { left.addSubview($0) }
         NSLayoutConstraint.activate([
             leftHdr.topAnchor.constraint(equalTo: left.topAnchor, constant: 14),
             leftHdr.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 16),
+            refreshBtn.centerYAnchor.constraint(equalTo: leftHdr.centerYAnchor),
+            refreshBtn.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -12),
             newBtn.centerYAnchor.constraint(equalTo: leftHdr.centerYAnchor),
-            newBtn.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -12),
+            newBtn.trailingAnchor.constraint(equalTo: refreshBtn.leadingAnchor, constant: -6),
             cScroll.topAnchor.constraint(equalTo: leftHdr.bottomAnchor, constant: 10),
             cScroll.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             cScroll.trailingAnchor.constraint(equalTo: left.trailingAnchor),
@@ -249,7 +255,9 @@ final class SMSView: NSView {
         }
     }
 
-    // Abre a WebUI de SMS do modem no navegador (leitura/escrita de SMS estável).
+    @objc private func doReload() { reload() }
+
+    // Fallback: abre a WebUI de SMS do modem no navegador.
     @objc private func openWebSMS() {
         for u in ["http://192.168.1.1/html/smsinbox.html", "http://192.168.1.1/html/index.html", "http://192.168.1.1"] {
             if let url = URL(string: u) { NSWorkspace.shared.open(url); break }
