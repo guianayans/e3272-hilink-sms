@@ -411,6 +411,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         offerFirstRunSetup()
 
         watchModemRemoval()   // fecha o app quando o modem é desplugado
+        watchMounts()         // mantém o cartão DESMONTADO por padrão (acessa só pelo botão)
+        unmountSD()
 
         // Acessibilidade é OPCIONAL: só faz o aviso do CD sumir instantâneo (via "Ignorar").
         // Sem ela, o aviso some sozinho quando o modem troca pra HiLink. Pede no MÁX. 1 vez.
@@ -436,11 +438,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bars.translatesAutoresizingMaskIntoConstraints = false
         let sig = NSStackView(views: [bars, netLabel]); sig.orientation = .horizontal; sig.spacing = 8; sig.alignment = .centerY
         sig.translatesAutoresizingMaskIntoConstraints = false
+        let sdPill = Pill("💳  Cartão"); sdPill.onClick = { [weak self] in self?.mountAndOpenSD() }
         let smsPill = Pill("✉  SMS"); smsPill.onClick = { [weak self] in self?.openSMS() }
         let reloadPill = Pill("⟳  Atualizar"); reloadPill.onClick = { [weak self] in self?.poll() }
         connectPill = Pill("Conectar", fill: C_ACC.withAlphaComponent(0.16), color: C_ACC)
         connectPill.onClick = { [weak self] in self?.toggleData() }
-        [logo, bs, dot, statusLabel, sig, dataLabel, smsPill, reloadPill, connectPill].forEach { strip.addSubview($0) }
+        [logo, bs, dot, statusLabel, sig, dataLabel, sdPill, smsPill, reloadPill, connectPill].forEach { strip.addSubview($0) }
         NSLayoutConstraint.activate([
             line.leadingAnchor.constraint(equalTo: strip.leadingAnchor),
             line.trailingAnchor.constraint(equalTo: strip.trailingAnchor),
@@ -467,6 +470,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             reloadPill.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
             smsPill.trailingAnchor.constraint(equalTo: reloadPill.leadingAnchor, constant: -10),
             smsPill.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            sdPill.trailingAnchor.constraint(equalTo: smsPill.leadingAnchor, constant: -10),
+            sdPill.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
         ])
         return strip
     }
@@ -542,6 +547,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let m = NSMenu()
         m.addItem(withTitle: "Atualizar", action: #selector(refresh), keyEquivalent: "r")
         m.addItem(withTitle: "Mensagens (SMS)", action: #selector(openSMS), keyEquivalent: "m")
+        m.addItem(withTitle: "Acessar cartão SD", action: #selector(mountAndOpenSD), keyEquivalent: "d")
         let fs = m.addItem(withTitle: "Tela cheia", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fs.keyEquivalentModifierMask = [.command, .control]
         m.addItem(.separator())
@@ -579,8 +585,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         modemRemovalIter = iter
     }
 
-    // (Eject removido: era ele que sumia com o cartão. Agora o aviso do CD fecha sozinho
-    //  quando o modem troca pra HiLink — o disco CD desaparece — e o cartão fica acessível.)
+    // ===== Cartão SD: desmontado por padrão; monta/abre só quando o usuário clica =====
+    var sdWanted = false
+    func watchMounts() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(volumeMounted(_:)), name: NSWorkspace.didMountNotification, object: nil)
+    }
+    @objc func volumeMounted(_ n: Notification) {
+        if sdWanted { return }   // usuário pediu acesso -> deixa montado
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.unmountSD() }
+    }
+    // Desmonta (mantém o disco presente, remontável) o cartão do modem.
+    func unmountSD() {
+        let p = Process(); p.launchPath = "/bin/sh"
+        p.arguments = ["-c", "for d in $(diskutil list external physical 2>/dev/null | awk '/^\\/dev\\/disk/{print $1}'); do diskutil info \"$d\" 2>/dev/null | grep -qiE 'HUAWEI|TF CARD' && diskutil unmountDisk \"$d\" 2>/dev/null; done"]
+        try? p.run()
+    }
+    // Botão: monta o cartão do modem e abre no Finder.
+    @objc func mountAndOpenSD() {
+        sdWanted = true
+        let p = Process(); p.launchPath = "/bin/sh"
+        p.arguments = ["-c", "for d in $(diskutil list external physical 2>/dev/null | awk '/^\\/dev\\/disk/{print $1}'); do diskutil info \"$d\" 2>/dev/null | grep -qiE 'HUAWEI|TF CARD' && diskutil mountDisk \"$d\" 2>/dev/null; done; sleep 1; v=$(ls -d /Volumes/* 2>/dev/null | grep -iE 'E3272KIT' | head -1); [ -n \"$v\" ] && open \"$v\" || open /Volumes"]
+        try? p.run()
+    }
 
     // ===== Networking =====
     func fetch(_ path: String, _ done: @escaping (String?) -> Void) {
