@@ -380,6 +380,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let bigSub = mkLabel("", 12.5, C_DIM, .medium)
     // rows
     var R: [String: Row] = [:]
+    // ===== menu lateral =====
+    var contentContainer: NSView!
+    var sectionViews: [NSView] = []
+    var sidebarButtons: [NSButton] = []
+    var sidebarItems: [(title: String, symbol: String)] = []
+    var smsView: SMSView!
     func row(_ k: String, _ key: String, into card: Card, color: NSColor = C_TXT) {
         let r = Row(key, valueColor: color); R[k] = r; card.add(r)
     }
@@ -403,19 +409,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         root.layer?.backgroundColor = C_BG.cgColor
         window.contentView = root
 
-        let strip = buildStatusStrip(); root.addSubview(strip)
-        let scroll = buildDashboard(); root.addSubview(scroll)
+        let strip = buildStatusStrip()
+        let sidebar = buildSidebar()
+        contentContainer = NSView(); contentContainer.translatesAutoresizingMaskIntoConstraints = false
+        [strip, sidebar, contentContainer].forEach { root.addSubview($0) }
 
+        smsView = SMSView(frame: .zero)
+        sectionViews = [buildDashboard(), smsView, buildAjustes()]
+        for v in sectionViews {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            contentContainer.addSubview(v)
+            NSLayoutConstraint.activate([
+                v.topAnchor.constraint(equalTo: contentContainer.topAnchor),
+                v.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+                v.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+                v.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
+            ])
+        }
         NSLayoutConstraint.activate([
+            strip.topAnchor.constraint(equalTo: root.topAnchor),
             strip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             strip.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            strip.topAnchor.constraint(equalTo: root.topAnchor),
             strip.heightAnchor.constraint(equalToConstant: 64),
-            scroll.topAnchor.constraint(equalTo: strip.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            sidebar.topAnchor.constraint(equalTo: strip.bottomAnchor),
+            sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            sidebar.widthAnchor.constraint(equalToConstant: 170),
+            contentContainer.topAnchor.constraint(equalTo: strip.bottomAnchor),
+            contentContainer.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            contentContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            contentContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
+        selectSection(0)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         let t = Timer(timeInterval: 3, repeats: true) { [weak self] _ in self?.poll() }
@@ -424,7 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         poll()
 
         // Primeira vez: oferece configurar tudo (app em Aplicativos + ajudante + auto-abrir) com 1 prompt
-        offerFirstRunSetup()
+        if ProcessInfo.processInfo.environment["M4G_NOSETUP"] == nil { offerFirstRunSetup() }
 
         watchModemRemoval()   // fecha o app quando o modem é desplugado
 
@@ -571,12 +596,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc func refresh() { poll() }
 
-    var smsWC: SMSWindowController?
+    // ===== Menu lateral =====
+    func buildSidebar() -> NSView {
+        sidebarItems = [("Painel","house.fill"), ("Mensagens","message.fill"), ("Ajustes","gearshape.fill")]
+        let bar = NSView(); bar.wantsLayer = true; bar.layer?.backgroundColor = C_PANEL.cgColor
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        let line = NSView(); line.wantsLayer = true; line.layer?.backgroundColor = C_LINE.cgColor
+        line.translatesAutoresizingMaskIntoConstraints = false; bar.addSubview(line)
+        let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        for (i, it) in sidebarItems.enumerated() {
+            let b = NSButton(title: "", target: self, action: #selector(sidebarClick(_:)))
+            b.tag = i; b.isBordered = false
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            setSidebarButton(b, it.title, it.symbol, C_DIM)
+            sidebarButtons.append(b); stack.addArrangedSubview(b)
+            b.leadingAnchor.constraint(equalTo: stack.leadingAnchor).isActive = true
+            b.trailingAnchor.constraint(equalTo: stack.trailingAnchor).isActive = true
+        }
+        bar.addSubview(stack)
+        NSLayoutConstraint.activate([
+            line.trailingAnchor.constraint(equalTo: bar.trailingAnchor), line.topAnchor.constraint(equalTo: bar.topAnchor),
+            line.bottomAnchor.constraint(equalTo: bar.bottomAnchor), line.widthAnchor.constraint(equalToConstant: 1),
+            stack.topAnchor.constraint(equalTo: bar.topAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -12),
+        ])
+        return bar
+    }
+    func setSidebarButton(_ b: NSButton, _ title: String, _ symbol: String, _ color: NSColor) {
+        let para = NSMutableParagraphStyle(); para.alignment = .left
+        let s = NSMutableAttributedString()
+        if let base = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .semibold)) {
+            let tint = NSImage(size: base.size, flipped: false) { r in base.draw(in: r); color.set(); r.fill(using: .sourceAtop); return true }
+            let att = NSTextAttachment(); att.image = tint
+            s.append(NSAttributedString(attachment: att)); s.append(NSAttributedString(string: "   "))
+        }
+        s.append(NSAttributedString(string: title, attributes: [.foregroundColor: color, .font: NSFont.systemFont(ofSize: 13.5, weight: .semibold)]))
+        s.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: s.length))
+        b.attributedTitle = s
+    }
+    @objc func sidebarClick(_ sender: NSButton) { selectSection(sender.tag) }
+    func selectSection(_ i: Int) {
+        for (j, v) in sectionViews.enumerated() { v.isHidden = (j != i) }
+        for (j, b) in sidebarButtons.enumerated() {
+            setSidebarButton(b, sidebarItems[j].title, sidebarItems[j].symbol, j == i ? C_ACC : C_DIM)
+        }
+        if i < sectionViews.count, sectionViews[i] === smsView { smsView.reload() }
+    }
+    func buildAjustes() -> NSView {
+        let v = FlippedView(); v.translatesAutoresizingMaskIntoConstraints = false
+        let card = Card("Sobre")
+        let info = mkLabel("Modem4G — gerenciador do Huawei E3272\nApp universal (Intel + Apple Silicon)\ngithub.com/guianayans/e3272-hilink-sms", 12.5, C_DIM, .regular)
+        info.lineBreakMode = .byWordWrapping; info.maximumNumberOfLines = 0
+        card.add(info)
+        v.addSubview(card)
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: v.topAnchor, constant: 22),
+            card.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 22),
+            card.widthAnchor.constraint(equalToConstant: 460),
+        ])
+        return v
+    }
+
     @objc func openSMS() {
-        if smsWC == nil { smsWC = SMSWindowController() }
-        smsWC?.showWindow(nil)
-        smsWC?.window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        if let i = sidebarItems.firstIndex(where: { $0.title == "Mensagens" }) { selectSection(i) }
     }
 
     // ===== Fecha o app quando o modem é desplugado =====
