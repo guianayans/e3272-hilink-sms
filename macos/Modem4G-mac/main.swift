@@ -118,6 +118,22 @@ final class Pill: NSView {
         self.title = t; self.titleColor = color
     }
     required init?(coder: NSCoder) { fatalError() }
+    // Usa um SF Symbol (ex: "sdcard") tingido na cor do texto + um rótulo.
+    func setSymbol(_ name: String, _ text: String) {
+        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { label.stringValue = text; return }
+        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        let sym = base.withSymbolConfiguration(cfg) ?? base
+        let col = titleColor
+        let img = NSImage(size: sym.size, flipped: false) { r in
+            sym.draw(in: r); col.set(); r.fill(using: .sourceAtop); return true
+        }
+        img.isTemplate = false
+        let att = NSTextAttachment(); att.image = img
+        let s = NSMutableAttributedString(attachment: att)
+        s.append(NSAttributedString(string: "  " + text,
+            attributes: [.foregroundColor: col, .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold)]))
+        label.attributedStringValue = s
+    }
     override func draw(_ dirty: NSRect) {
         let p = NSBezierPath(roundedRect: bounds, xRadius: bounds.height/2, yRadius: bounds.height/2)
         fill.setFill(); p.fill(); C_LINE.setStroke(); p.lineWidth = 1; p.stroke()
@@ -438,7 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bars.translatesAutoresizingMaskIntoConstraints = false
         let sig = NSStackView(views: [bars, netLabel]); sig.orientation = .horizontal; sig.spacing = 8; sig.alignment = .centerY
         sig.translatesAutoresizingMaskIntoConstraints = false
-        let sdPill = Pill("💳  Cartão"); sdPill.onClick = { [weak self] in self?.mountAndOpenSD() }
+        let sdPill = Pill("SD Card"); sdPill.setSymbol("sdcard", "SD Card"); sdPill.onClick = { [weak self] in self?.mountAndOpenSD() }
         let smsPill = Pill("✉  SMS"); smsPill.onClick = { [weak self] in self?.openSMS() }
         let reloadPill = Pill("⟳  Atualizar"); reloadPill.onClick = { [weak self] in self?.poll() }
         connectPill = Pill("Conectar", fill: C_ACC.withAlphaComponent(0.16), color: C_ACC)
