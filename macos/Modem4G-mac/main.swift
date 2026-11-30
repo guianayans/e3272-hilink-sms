@@ -411,21 +411,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         offerFirstRunSetup()
 
         watchModemRemoval()   // fecha o app quando o modem é desplugado
-        watchMounts()         // ejeta discos do modem (evita "Disk Not Ejected Properly")
-        startEjectBurst()     // ejeta o CD/cartão nos primeiros segundos -> mata o "disco ilegível" SEM pedir Acessibilidade
-    }
 
-    // Ejeta os discos do modem repetidamente por ~18s após abrir (pega o CD assim que aparece).
-    var ejectBurstCount = 0
-    func startEjectBurst() {
-        ejectBurstCount = 0
-        let t = Timer(timeInterval: 1.5, repeats: true) { [weak self] tm in
-            guard let self = self else { tm.invalidate(); return }
-            self.ejectModemDisks()
-            self.ejectBurstCount += 1
-            if self.ejectBurstCount >= 12 { tm.invalidate() }
-        }
-        RunLoop.main.add(t, forMode: .common)
+        // Pede Acessibilidade (1x). Com ela concedida, o app auto-clica "Ignorar" no aviso do
+        // CD do modem -> some o "disco ilegível" E o cartão continua acessível (NADA é ejetado).
+        let axOpts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(axOpts)
     }
 
     func buildStatusStrip() -> NSView {
@@ -586,19 +576,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         modemRemovalIter = iter
     }
 
-    // ===== Ejeta os discos do modem (CD + cartão) p/ não aparecer "Disk Not Ejected Properly" =====
-    func watchMounts() {
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self, selector: #selector(volumeMounted(_:)), name: NSWorkspace.didMountNotification, object: nil)
-    }
-    @objc func volumeMounted(_ n: Notification) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.ejectModemDisks() }
-    }
-    func ejectModemDisks() {
-        let p = Process(); p.launchPath = "/bin/sh"
-        p.arguments = ["-c", "for d in $(diskutil list external physical 2>/dev/null | awk '/^\\/dev\\/disk/{print $1}'); do diskutil info \"$d\" 2>/dev/null | grep -qiE 'HUAWEI|TF CARD|E3272KIT' && diskutil eject \"$d\"; done"]
-        try? p.run()
-    }
+    // (Eject removido: era ele que sumia com o cartão. Agora o aviso do CD fecha sozinho
+    //  quando o modem troca pra HiLink — o disco CD desaparece — e o cartão fica acessível.)
 
     // ===== Networking =====
     func fetch(_ path: String, _ done: @escaping (String?) -> Void) {
