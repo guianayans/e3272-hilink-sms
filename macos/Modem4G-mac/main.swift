@@ -128,10 +128,12 @@ final class Pill: NSView {
             sym.draw(in: r); col.set(); r.fill(using: .sourceAtop); return true
         }
         img.isTemplate = false
+        let font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
         let att = NSTextAttachment(); att.image = img
+        // centraliza o símbolo verticalmente com a altura do texto (senão fica abaixo da baseline)
+        att.bounds = NSRect(x: 0, y: (font.capHeight - img.size.height) / 2, width: img.size.width, height: img.size.height)
         let s = NSMutableAttributedString(attachment: att)
-        s.append(NSAttributedString(string: "  " + text,
-            attributes: [.foregroundColor: col, .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold)]))
+        s.append(NSAttributedString(string: "  " + text, attributes: [.foregroundColor: col, .font: font]))
         label.attributedStringValue = s
     }
     override func draw(_ dirty: NSRect) {
@@ -205,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let netLabel = mkLabel("—", 12.5, C_DIM, .semibold)
     let dataLabel = mkLabel("↓ —   ↑ —", 12, C_DIM, .medium)
     var connectPill: Pill!
+    var sdPill: Pill!
     var timer: Timer?
     var dataOn = false
     var infoLoaded = false
@@ -415,7 +418,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         [strip, sidebar, contentContainer].forEach { root.addSubview($0) }
 
         smsView = SMSView(frame: .zero)
-        sectionViews = [buildDashboard(), smsView, buildAjustes()]
+        sectionViews = [
+            scrollPane([makeConexao()]),
+            smsView,
+            scrollPane([makeDados()]),
+            scrollPane([makeSinal()]),
+            buildAjustes(),
+        ]
         for v in sectionViews {
             v.translatesAutoresizingMaskIntoConstraints = false
             contentContainer.addSubview(v)
@@ -477,12 +486,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bars.translatesAutoresizingMaskIntoConstraints = false
         let sig = NSStackView(views: [bars, netLabel]); sig.orientation = .horizontal; sig.spacing = 8; sig.alignment = .centerY
         sig.translatesAutoresizingMaskIntoConstraints = false
-        let sdPill = Pill("Ejetar SD"); sdPill.setSymbol("eject.fill", "Ejetar SD"); sdPill.onClick = { [weak self] in self?.ejectSD() }
+        sdPill = Pill("Ejetar SD"); sdPill.setSymbol("eject.fill", "Ejetar SD"); sdPill.onClick = { [weak self] in self?.toggleSD() }
+        let webPill = Pill("WebUI"); webPill.setSymbol("globe", "WebUI"); webPill.onClick = { [weak self] in self?.openWebUI() }
         let smsPill = Pill("✉  SMS"); smsPill.onClick = { [weak self] in self?.openSMS() }
         let reloadPill = Pill("⟳  Atualizar"); reloadPill.onClick = { [weak self] in self?.poll() }
         connectPill = Pill("Conectar", fill: C_ACC.withAlphaComponent(0.16), color: C_ACC)
         connectPill.onClick = { [weak self] in self?.toggleData() }
-        [logo, bs, dot, statusLabel, sig, dataLabel, sdPill, smsPill, reloadPill, connectPill].forEach { strip.addSubview($0) }
+        [logo, bs, dot, statusLabel, sig, dataLabel, sdPill, webPill, smsPill, reloadPill, connectPill].forEach { strip.addSubview($0) }
         NSLayoutConstraint.activate([
             line.leadingAnchor.constraint(equalTo: strip.leadingAnchor),
             line.trailingAnchor.constraint(equalTo: strip.trailingAnchor),
@@ -509,75 +519,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             reloadPill.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
             smsPill.trailingAnchor.constraint(equalTo: reloadPill.leadingAnchor, constant: -10),
             smsPill.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
-            sdPill.trailingAnchor.constraint(equalTo: smsPill.leadingAnchor, constant: -10),
+            webPill.trailingAnchor.constraint(equalTo: smsPill.leadingAnchor, constant: -10),
+            webPill.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+            sdPill.trailingAnchor.constraint(equalTo: webPill.leadingAnchor, constant: -10),
             sdPill.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
         ])
         return strip
     }
 
-    func buildDashboard() -> NSScrollView {
+    func makeConexao() -> Card {
+        let c = Card("Conexão")
+        let statStack = NSStackView(views: [bigStatus, bigSub]); statStack.orientation = .vertical; statStack.alignment = .leading; statStack.spacing = 2
+        statStack.translatesAutoresizingMaskIntoConstraints = false
+        c.add(statStack)
+        row("ip", "IP (WAN)", into: c)
+        row("uptime", "Tempo conectado", into: c)
+        row("op", "Operadora", into: c, color: C_ACC)
+        return c
+    }
+    func makeSinal() -> Card {
+        let c = Card("Sinal")
+        let b2 = SignalBars(); b2.translatesAutoresizingMaskIntoConstraints = false
+        b2.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        b2.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        self.bars2 = b2
+        let bwrap = NSView(); bwrap.translatesAutoresizingMaskIntoConstraints = false; bwrap.addSubview(b2)
+        NSLayoutConstraint.activate([b2.leadingAnchor.constraint(equalTo: bwrap.leadingAnchor), b2.topAnchor.constraint(equalTo: bwrap.topAnchor), b2.bottomAnchor.constraint(equalTo: bwrap.bottomAnchor)])
+        c.add(bwrap)
+        row("type", "Tecnologia", into: c)
+        row("strength", "Intensidade", into: c)
+        row("level", "Nível", into: c)
+        row("roam", "Roaming", into: c)
+        return c
+    }
+    func makeDados() -> Card {
+        let c = Card("Dados")
+        row("rate", "Agora", into: c, color: C_ACC)
+        row("sess", "Sessão", into: c)
+        row("month", "Mês atual", into: c)
+        row("total", "Total", into: c)
+        let resetPill = Pill("↺  Resetar contador"); resetPill.onClick = { [weak self] in self?.resetData() }
+        c.add(resetPill)
+        return c
+    }
+    func makeDispositivo() -> Card {
+        let c = Card("Dispositivo")
+        row("model", "Modelo", into: c)
+        row("sim", "Nº do SIM", into: c)
+        row("imei", "IMEI", into: c)
+        row("iccid", "ICCID", into: c)
+        row("fw", "Firmware", into: c)
+        return c
+    }
+    func scrollPane(_ cards: [NSView], width: CGFloat = 560) -> NSScrollView {
         let scroll = NSScrollView(); scroll.drawsBackground = false
         scroll.hasVerticalScroller = true; scroll.automaticallyAdjustsContentInsets = false
         scroll.contentInsets = NSEdgeInsets(top: 20, left: 0, bottom: 20, right: 0)
         scroll.translatesAutoresizingMaskIntoConstraints = false
         let doc = FlippedView(); doc.translatesAutoresizingMaskIntoConstraints = false
-
-        // Conexão card (accent)
-        let cConn = Card("Conexão")
-        let statStack = NSStackView(views: [bigStatus, bigSub]); statStack.orientation = .vertical; statStack.alignment = .leading; statStack.spacing = 2
-        statStack.translatesAutoresizingMaskIntoConstraints = false
-        cConn.add(statStack)
-        row("ip", "IP (WAN)", into: cConn)
-        row("uptime", "Tempo conectado", into: cConn)
-        row("op", "Operadora", into: cConn, color: C_ACC)
-
-        // Sinal
-        let cSig = Card("Sinal")
-        let bars2 = SignalBars(); bars2.translatesAutoresizingMaskIntoConstraints = false
-        bars2.heightAnchor.constraint(equalToConstant: 22).isActive = true
-        bars2.widthAnchor.constraint(equalToConstant: 34).isActive = true
-        self.bars2 = bars2
-        let bwrap = NSView(); bwrap.translatesAutoresizingMaskIntoConstraints = false; bwrap.addSubview(bars2)
-        NSLayoutConstraint.activate([bars2.leadingAnchor.constraint(equalTo: bwrap.leadingAnchor), bars2.topAnchor.constraint(equalTo: bwrap.topAnchor), bars2.bottomAnchor.constraint(equalTo: bwrap.bottomAnchor)])
-        cSig.add(bwrap)
-        row("type", "Tecnologia", into: cSig)
-        row("strength", "Intensidade", into: cSig)
-        row("level", "Nível", into: cSig)
-        row("roam", "Roaming", into: cSig)
-
-        // Dados
-        let cData = Card("Dados")
-        row("rate", "Agora", into: cData, color: C_ACC)
-        row("sess", "Sessão", into: cData)
-        row("month", "Mês atual", into: cData)
-        row("total", "Total", into: cData)
-        let resetPill = Pill("↺  Resetar contador"); resetPill.onClick = { [weak self] in self?.resetData() }
-        cData.add(resetPill)
-
-        // Dispositivo
-        let cDev = Card("Dispositivo")
-        row("model", "Modelo", into: cDev)
-        row("sim", "Nº do SIM", into: cDev)
-        row("imei", "IMEI", into: cDev)
-        row("iccid", "ICCID", into: cDev)
-        row("fw", "Firmware", into: cDev)
-
-        // columns
-        let left = NSStackView(views: [cConn, cData]); left.orientation = .vertical; left.spacing = 16; left.alignment = .leading
-        let right = NSStackView(views: [cSig, cDev]); right.orientation = .vertical; right.spacing = 16; right.alignment = .leading
-        left.translatesAutoresizingMaskIntoConstraints = false; right.translatesAutoresizingMaskIntoConstraints = false
-        [cConn, cData].forEach { $0.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true }
-        [cSig, cDev].forEach { $0.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true }
-        let cols = NSStackView(views: [left, right]); cols.orientation = .horizontal; cols.distribution = .fillEqually; cols.spacing = 16; cols.alignment = .top
-        cols.translatesAutoresizingMaskIntoConstraints = false
-        doc.addSubview(cols)
-        scroll.documentView = doc
+        let stack = NSStackView(views: cards); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        cards.forEach { $0.widthAnchor.constraint(equalToConstant: width).isActive = true }
+        doc.addSubview(stack); scroll.documentView = doc
         NSLayoutConstraint.activate([
             doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            cols.topAnchor.constraint(equalTo: doc.topAnchor),
-            cols.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 22),
-            cols.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -22),
-            cols.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
+            stack.topAnchor.constraint(equalTo: doc.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 22),
+            stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
         ])
         return scroll
     }
@@ -588,7 +596,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let m = NSMenu()
         m.addItem(withTitle: "Atualizar", action: #selector(refresh), keyEquivalent: "r")
         m.addItem(withTitle: "Mensagens (SMS)", action: #selector(openSMS), keyEquivalent: "m")
-        m.addItem(withTitle: "Ejetar cartão SD", action: #selector(ejectSD), keyEquivalent: "d")
+        m.addItem(withTitle: "Montar / Ejetar cartão SD", action: #selector(toggleSD), keyEquivalent: "d")
+        m.addItem(withTitle: "Abrir interface web", action: #selector(openWebUI), keyEquivalent: "w")
         let fs = m.addItem(withTitle: "Tela cheia", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fs.keyEquivalentModifierMask = [.command, .control]
         m.addItem(.separator())
@@ -600,7 +609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // ===== Menu lateral =====
     func buildSidebar() -> NSView {
-        sidebarItems = [("Painel","house.fill"), ("Mensagens","message.fill"), ("Ajustes","gearshape.fill")]
+        sidebarItems = [("Painel","house.fill"), ("Mensagens","message.fill"), ("Dados","chart.bar.fill"), ("Rede","antenna.radiowaves.left.and.right"), ("Ajustes","gearshape.fill")]
         let bar = NSView(); bar.wantsLayer = true; bar.layer?.backgroundColor = C_PANEL.cgColor
         bar.translatesAutoresizingMaskIntoConstraints = false
         let line = NSView(); line.wantsLayer = true; line.layer?.backgroundColor = C_LINE.cgColor
@@ -648,18 +657,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if i < sectionViews.count, sectionViews[i] === smsView { smsView.reload() }
     }
     func buildAjustes() -> NSView {
-        let v = FlippedView(); v.translatesAutoresizingMaskIntoConstraints = false
-        let card = Card("Sobre")
+        let dev = makeDispositivo()
+        let about = Card("Sobre")
         let info = mkLabel("Modem4G — gerenciador do Huawei E3272\nApp universal (Intel + Apple Silicon)\ngithub.com/guianayans/e3272-hilink-sms", 12.5, C_DIM, .regular)
         info.lineBreakMode = .byWordWrapping; info.maximumNumberOfLines = 0
-        card.add(info)
-        v.addSubview(card)
-        NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: v.topAnchor, constant: 22),
-            card.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 22),
-            card.widthAnchor.constraint(equalToConstant: 460),
-        ])
-        return v
+        about.add(info)
+        return scrollPane([dev, about])
     }
 
     @objc func openSMS() {
@@ -689,16 +692,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // ===== Cartão SD: o botão monta (se preciso) e abre no Finder. SEM auto-desmontar
     //       (desmontar o disco fazia o modem re-enumerar -> loop de reabertura). =====
-    // Ejeta o cartão do modem com segurança (pra desplugar sem o aviso "Disk Not Ejected").
-    @objc func ejectSD() {
-        bigSub.stringValue = "Ejetando o cartão…"
+    // Disco do cartão (ex. "disk9") se presente — continua listado mesmo desmontado.
+    func sdDisk() -> String? {
         let p = Process(); p.launchPath = "/bin/sh"
-        p.arguments = ["-c", "for d in $(diskutil list external physical 2>/dev/null | awk '/^\\/dev\\/disk/{print $1}'); do diskutil info \"$d\" 2>/dev/null | grep -qiE 'HUAWEI|TF CARD|E3272KIT' && diskutil eject \"$d\" 2>/dev/null; done"]
-        try? p.run()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            let ok = (try? FileManager.default.contentsOfDirectory(atPath: "/Volumes").contains { $0.contains("E3272KIT") }) ?? false
-            self?.bigSub.stringValue = ok ? "Cartão ainda montado" : "Cartão ejetado — pode desplugar"
+        p.arguments = ["-c", "for d in $(diskutil list external physical 2>/dev/null | awk '/^\\/dev\\/disk/{print $1}'); do diskutil info \"$d\" 2>/dev/null | grep -qiE 'HUAWEI|TF CARD|E3272' && { echo ${d##*/}; break; }; done"]
+        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = Pipe()
+        try? p.run(); p.waitUntilExit()
+        let out = (String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return out.isEmpty ? nil : out
+    }
+    func sdMounted() -> Bool {
+        (try? FileManager.default.contentsOfDirectory(atPath: "/Volumes").contains { $0.contains("E3272") }) ?? false
+    }
+    // Deixa o botão com o rótulo/ícone certo conforme o cartão está montado ou não.
+    func refreshSDButton() {
+        guard sdPill != nil else { return }
+        if sdMounted() { sdPill.setSymbol("eject.fill", "Ejetar SD") }
+        else { sdPill.setSymbol("sdcard.fill", "Montar SD") }
+    }
+    // Botão dinâmico: montado → desmonta (seguro, sem aviso, e remontável); desmontado → monta.
+    @objc func toggleSD() {
+        let mounted = sdMounted(); let disk = sdDisk()
+        if mounted, let d = disk { bigSub.stringValue = "Desmontando o cartão…"; runSD("diskutil unmountDisk force /dev/\(d)") }
+        else if let d = disk { bigSub.stringValue = "Montando o cartão…"; runSD("diskutil mountDisk /dev/\(d)") }
+        else { bigSub.stringValue = "Cartão não encontrado — reconecte o modem" }
+    }
+    private func runSD(_ cmd: String) {
+        DispatchQueue.global().async { [weak self] in
+            let p = Process(); p.launchPath = "/bin/sh"; p.arguments = ["-c", cmd]
+            try? p.run(); p.waitUntilExit()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                guard let self = self else { return }
+                self.refreshSDButton()
+                self.bigSub.stringValue = self.sdMounted() ? "Cartão montado" : "Cartão desmontado — pode desplugar"
+            }
         }
+    }
+    // Abre a interface web do modem (192.168.1.1) no navegador padrão.
+    @objc func openWebUI() {
+        bigSub.stringValue = "Abrindo a interface web…"
+        if let u = URL(string: "http://192.168.1.1") { NSWorkspace.shared.open(u) }
     }
 
     // Reseta o contador de tráfego do modem (sessão/mês/total).
@@ -731,6 +764,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func poll() {
+        refreshSDButton()
         fetch("/api/monitoring/status") { [weak self] s in
             guard let self = self else { return }
             DispatchQueue.main.async {

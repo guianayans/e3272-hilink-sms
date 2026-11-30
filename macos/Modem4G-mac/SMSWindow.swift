@@ -1,15 +1,22 @@
 import Cocoa
 
-// View de SMS embutível (usada na aba "Mensagens" do menu lateral e numa janela própria).
-final class SMSView: NSView, NSTableViewDataSource, NSTableViewDelegate {
-    private var box = 1                  // 1 = recebidas, 2 = enviadas
-    private var msgs: [SMSMessage] = []
-    private let table = NSTableView()
-    private var detail: NSTextView!
-    private let toField = NSTextField()
+final class ClickableView: NSView {
+    var onClick: (() -> Void)?
+    override func mouseDown(with e: NSEvent) { onClick?() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+}
+
+// Aba Mensagens estilo WhatsApp: conversas à esquerda, balões à direita, campo de envio embaixo.
+final class SMSView: NSView {
+    private var convos: [(phone: String, msgs: [SMSMessage])] = []
+    private var selected = -1
+    private let convoStack = NSStackView()
+    private let bubbleStack = NSStackView()
+    private var bubbleScroll: NSScrollView!
+    private let headerName = mkLabel("Mensagens", 15, C_TXT, .bold)
     private let msgField = NSTextField()
-    private let seg = NSSegmentedControl(labels: ["Recebidas", "Enviadas"], trackingMode: .selectOne, target: nil, action: nil)
-    private let statusLbl = mkLabel("", 11.5, C_DIM, .regular)
+    private let statusLbl = mkLabel("", 11, C_DIM, .regular)
+    private let emptyLbl = mkLabel("Selecione uma conversa à esquerda", 13, C_DIM, .regular)
 
     override init(frame: NSRect) { super.init(frame: frame); build(); reload() }
     required init?(coder: NSCoder) { fatalError() }
@@ -18,152 +25,230 @@ final class SMSView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         wantsLayer = true; layer?.backgroundColor = C_BG.cgColor
         translatesAutoresizingMaskIntoConstraints = false
 
-        seg.selectedSegment = 0; seg.target = self; seg.action = #selector(switchBox)
-        seg.translatesAutoresizingMaskIntoConstraints = false
-        let refresh = NSButton(title: "Atualizar", target: self, action: #selector(reloadBtn))
-        let del = NSButton(title: "Apagar", target: self, action: #selector(deleteSel))
-        let read = NSButton(title: "Marcar lida", target: self, action: #selector(markReadSel))
-        for b in [refresh, del, read] { b.bezelStyle = .rounded; b.translatesAutoresizingMaskIntoConstraints = false }
-        let spacer = NSView(); spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let header = NSStackView(views: [seg, spacer, read, del, refresh])
-        header.orientation = .horizontal; header.spacing = 8
-        header.translatesAutoresizingMaskIntoConstraints = false
+        // ---- Coluna esquerda: lista de conversas ----
+        let left = NSView(); left.wantsLayer = true; left.layer?.backgroundColor = C_PANEL.cgColor
+        left.translatesAutoresizingMaskIntoConstraints = false
+        let leftHdr = mkLabel("Conversas", 13, C_DIM, .bold)
+        let newBtn = NSButton(title: "Nova", target: self, action: #selector(newConvo))
+        newBtn.bezelStyle = .rounded; newBtn.translatesAutoresizingMaskIntoConstraints = false
+        convoStack.orientation = .vertical; convoStack.alignment = .leading; convoStack.spacing = 2
+        convoStack.translatesAutoresizingMaskIntoConstraints = false
+        let cScrollDoc = FlippedView(); cScrollDoc.translatesAutoresizingMaskIntoConstraints = false
+        cScrollDoc.addSubview(convoStack)
+        let cScroll = NSScrollView(); cScroll.drawsBackground = false; cScroll.hasVerticalScroller = true
+        cScroll.documentView = cScrollDoc; cScroll.translatesAutoresizingMaskIntoConstraints = false
+        [leftHdr, newBtn, cScroll].forEach { left.addSubview($0) }
+        NSLayoutConstraint.activate([
+            leftHdr.topAnchor.constraint(equalTo: left.topAnchor, constant: 14),
+            leftHdr.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 16),
+            newBtn.centerYAnchor.constraint(equalTo: leftHdr.centerYAnchor),
+            newBtn.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -12),
+            cScroll.topAnchor.constraint(equalTo: leftHdr.bottomAnchor, constant: 10),
+            cScroll.leadingAnchor.constraint(equalTo: left.leadingAnchor),
+            cScroll.trailingAnchor.constraint(equalTo: left.trailingAnchor),
+            cScroll.bottomAnchor.constraint(equalTo: left.bottomAnchor),
+            cScrollDoc.widthAnchor.constraint(equalTo: cScroll.contentView.widthAnchor),
+            convoStack.topAnchor.constraint(equalTo: cScrollDoc.topAnchor),
+            convoStack.leadingAnchor.constraint(equalTo: cScrollDoc.leadingAnchor),
+            convoStack.trailingAnchor.constraint(equalTo: cScrollDoc.trailingAnchor),
+            convoStack.bottomAnchor.constraint(lessThanOrEqualTo: cScrollDoc.bottomAnchor),
+        ])
 
-        table.dataSource = self; table.delegate = self
-        table.backgroundColor = C_PANEL; table.usesAlternatingRowBackgroundColors = false
-        table.rowHeight = 22; table.gridStyleMask = []
-        addCol("u", "", 20); addCol("phone", "Número", 140); addCol("content", "Mensagem", 330); addCol("date", "Data", 130)
-        let scroll = NSScrollView(); scroll.documentView = table; scroll.hasVerticalScroller = true
-        scroll.drawsBackground = true; scroll.backgroundColor = C_PANEL
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.wantsLayer = true; scroll.layer?.cornerRadius = 10; scroll.layer?.borderWidth = 1; scroll.layer?.borderColor = C_LINE.cgColor
-
-        let dscroll = NSTextView.scrollableTextView()
-        detail = dscroll.documentView as? NSTextView
-        detail.isEditable = false; detail.drawsBackground = true; detail.backgroundColor = C_PANEL
-        detail.textColor = C_TXT; detail.font = .systemFont(ofSize: 13)
-        detail.textContainerInset = NSSize(width: 10, height: 8)
-        dscroll.translatesAutoresizingMaskIntoConstraints = false
-        dscroll.wantsLayer = true; dscroll.layer?.cornerRadius = 10; dscroll.layer?.borderWidth = 1; dscroll.layer?.borderColor = C_LINE.cgColor
-
-        toField.placeholderString = "Para: número (vários separados por vírgula)"
-        msgField.placeholderString = "Mensagem…"
-        for f in [toField, msgField] { f.translatesAutoresizingMaskIntoConstraints = false; f.font = .systemFont(ofSize: 12.5) }
+        // ---- Coluna direita: thread + envio ----
+        let right = NSView(); right.translatesAutoresizingMaskIntoConstraints = false
+        let hdrLine = NSView(); hdrLine.wantsLayer = true; hdrLine.layer?.backgroundColor = C_LINE.cgColor
+        hdrLine.translatesAutoresizingMaskIntoConstraints = false
+        bubbleStack.orientation = .vertical; bubbleStack.alignment = .leading; bubbleStack.spacing = 6
+        bubbleStack.translatesAutoresizingMaskIntoConstraints = false
+        let bDoc = FlippedView(); bDoc.translatesAutoresizingMaskIntoConstraints = false; bDoc.addSubview(bubbleStack)
+        bubbleScroll = NSScrollView(); bubbleScroll.drawsBackground = false; bubbleScroll.hasVerticalScroller = true
+        bubbleScroll.documentView = bDoc; bubbleScroll.translatesAutoresizingMaskIntoConstraints = false
+        emptyLbl.translatesAutoresizingMaskIntoConstraints = false
+        msgField.placeholderString = "Mensagem…"; msgField.font = .systemFont(ofSize: 13)
+        msgField.translatesAutoresizingMaskIntoConstraints = false
         let send = NSButton(title: "Enviar", target: self, action: #selector(sendMsg))
         send.bezelStyle = .rounded; send.keyEquivalent = "\r"; send.translatesAutoresizingMaskIntoConstraints = false
-        statusLbl.translatesAutoresizingMaskIntoConstraints = false
-
-        for v in [header, scroll, dscroll, toField, msgField, send, statusLbl] { addSubview(v) }
+        statusLbl.translatesAutoresizingMaskIntoConstraints = false; headerName.translatesAutoresizingMaskIntoConstraints = false
+        [headerName, hdrLine, bubbleScroll, emptyLbl, msgField, send, statusLbl].forEach { right.addSubview($0) }
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor, constant: 16),
-            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
-            header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
-
-            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 10),
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
-            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 220),
-
-            dscroll.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10),
-            dscroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
-            dscroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
-            dscroll.heightAnchor.constraint(equalToConstant: 92),
-
-            toField.topAnchor.constraint(equalTo: dscroll.bottomAnchor, constant: 10),
-            toField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
-            toField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
-
-            send.topAnchor.constraint(equalTo: toField.bottomAnchor, constant: 8),
-            send.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
-            send.widthAnchor.constraint(equalToConstant: 92),
-            msgField.centerYAnchor.constraint(equalTo: send.centerYAnchor),
-            msgField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            headerName.topAnchor.constraint(equalTo: right.topAnchor, constant: 14),
+            headerName.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 18),
+            headerName.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -18),
+            hdrLine.topAnchor.constraint(equalTo: headerName.bottomAnchor, constant: 12),
+            hdrLine.leadingAnchor.constraint(equalTo: right.leadingAnchor),
+            hdrLine.trailingAnchor.constraint(equalTo: right.trailingAnchor), hdrLine.heightAnchor.constraint(equalToConstant: 1),
+            bubbleScroll.topAnchor.constraint(equalTo: hdrLine.bottomAnchor),
+            bubbleScroll.leadingAnchor.constraint(equalTo: right.leadingAnchor),
+            bubbleScroll.trailingAnchor.constraint(equalTo: right.trailingAnchor),
+            bubbleScroll.bottomAnchor.constraint(equalTo: msgField.topAnchor, constant: -10),
+            emptyLbl.centerXAnchor.constraint(equalTo: bubbleScroll.centerXAnchor),
+            emptyLbl.centerYAnchor.constraint(equalTo: bubbleScroll.centerYAnchor),
+            bDoc.widthAnchor.constraint(equalTo: bubbleScroll.contentView.widthAnchor),
+            bubbleStack.topAnchor.constraint(equalTo: bDoc.topAnchor, constant: 14),
+            bubbleStack.leadingAnchor.constraint(equalTo: bDoc.leadingAnchor, constant: 16),
+            bubbleStack.trailingAnchor.constraint(equalTo: bDoc.trailingAnchor, constant: -16),
+            bubbleStack.bottomAnchor.constraint(equalTo: bDoc.bottomAnchor, constant: -8),
+            send.trailingAnchor.constraint(equalTo: right.trailingAnchor, constant: -18),
+            send.bottomAnchor.constraint(equalTo: right.bottomAnchor, constant: -34),
+            send.widthAnchor.constraint(equalToConstant: 90),
+            msgField.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 18),
             msgField.trailingAnchor.constraint(equalTo: send.leadingAnchor, constant: -8),
+            msgField.centerYAnchor.constraint(equalTo: send.centerYAnchor),
+            statusLbl.leadingAnchor.constraint(equalTo: right.leadingAnchor, constant: 18),
+            statusLbl.topAnchor.constraint(equalTo: send.bottomAnchor, constant: 6),
+        ])
 
-            statusLbl.topAnchor.constraint(equalTo: send.bottomAnchor, constant: 8),
-            statusLbl.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
-            statusLbl.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -12),
+        let divider = NSView(); divider.wantsLayer = true; divider.layer?.backgroundColor = C_LINE.cgColor
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        [left, divider, right].forEach { addSubview($0) }
+        NSLayoutConstraint.activate([
+            left.topAnchor.constraint(equalTo: topAnchor), left.bottomAnchor.constraint(equalTo: bottomAnchor),
+            left.leadingAnchor.constraint(equalTo: leadingAnchor), left.widthAnchor.constraint(equalToConstant: 250),
+            divider.leadingAnchor.constraint(equalTo: left.trailingAnchor), divider.widthAnchor.constraint(equalToConstant: 1),
+            divider.topAnchor.constraint(equalTo: topAnchor), divider.bottomAnchor.constraint(equalTo: bottomAnchor),
+            right.leadingAnchor.constraint(equalTo: divider.trailingAnchor), right.trailingAnchor.constraint(equalTo: trailingAnchor),
+            right.topAnchor.constraint(equalTo: topAnchor), right.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 
-    private func addCol(_ id: String, _ title: String, _ w: CGFloat) {
-        let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
-        c.title = title; c.width = w; c.minWidth = 16
-        table.addTableColumn(c)
+    private func hhmm(_ date: String) -> String {
+        // "2026-11-30 10:24:00" -> "10:24"
+        let parts = date.split(separator: " ")
+        if parts.count == 2 { return String(parts[1].prefix(5)) }
+        return date
     }
-
-    @objc private func switchBox() { box = seg.selectedSegment == 0 ? 1 : 2; reload() }
-    @objc private func reloadBtn() { reload() }
 
     func reload() {
         statusLbl.stringValue = "Carregando…"
-        Modem.smsList(box: box, count: 50) { [weak self] list in
-            guard let self = self else { return }
-            self.msgs = list; self.table.reloadData(); self.detail.string = ""
-            self.statusLbl.stringValue = list.isEmpty ? "Nenhuma mensagem." : "\(list.count) mensagem(ns)."
+        Modem.smsList(box: 1, count: 100) { [weak self] inbox in
+            Modem.smsList(box: 2, count: 100) { sent in
+                guard let self = self else { return }
+                var byPhone: [String: [SMSMessage]] = [:]
+                for m in inbox + sent { byPhone[m.phone.isEmpty ? "(sem número)" : m.phone, default: []].append(m) }
+                self.convos = byPhone.map { (phone: $0.key, msgs: $0.value.sorted { $0.date < $1.date }) }
+                    .sorted { ($0.msgs.last?.date ?? "") > ($1.msgs.last?.date ?? "") }
+                self.rebuildConvos()
+                self.statusLbl.stringValue = self.convos.isEmpty ? "Nenhuma conversa." : "\(self.convos.count) conversa(s)"
+                if self.convos.isEmpty { self.selected = -1; self.showThread() }
+                else { self.selectConvo(self.selected < 0 ? 0 : min(self.selected, self.convos.count - 1)) }
+            }
         }
     }
 
-    private var selIndex: Int? { (0..<msgs.count).contains(table.selectedRow) ? table.selectedRow : nil }
-
-    func tableViewSelectionDidChange(_ n: Notification) {
-        guard let i = selIndex else { detail.string = ""; return }
-        let m = msgs[i]
-        detail.string = "\(box == 1 ? "De" : "Para"): \(m.phone)\nData: \(m.date)\n\n\(m.content)"
-        if m.unread { Modem.smsSetRead(index: m.index) { _ in } }
-    }
-
-    @objc private func deleteSel() {
-        guard let i = selIndex else { statusLbl.stringValue = "Selecione uma mensagem."; return }
-        Modem.smsDelete(index: msgs[i].index) { [weak self] ok in
-            self?.statusLbl.stringValue = ok ? "Apagada." : "Falha ao apagar."
-            if ok { self?.reload() }
+    private func rebuildConvos() {
+        convoStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (i, c) in convos.enumerated() {
+            let r = ClickableView(); r.translatesAutoresizingMaskIntoConstraints = false
+            r.wantsLayer = true
+            r.layer?.backgroundColor = (i == selected ? C_PANEL2 : NSColor.clear).cgColor
+            let unread = c.msgs.contains { $0.unread }
+            let name = mkLabel(c.phone, 13, C_TXT, unread ? .bold : .semibold)
+            let last = c.msgs.last
+            let prev = mkLabel((last?.content ?? "").replacingOccurrences(of: "\n", with: " "), 11.5, C_DIM, .regular)
+            prev.lineBreakMode = .byTruncatingTail; prev.maximumNumberOfLines = 1
+            let t = mkLabel(last.map { hhmm($0.date) } ?? "", 10.5, C_DIM, .regular)
+            [name, prev, t].forEach { r.addSubview($0) }
+            convoStack.addArrangedSubview(r)
+            NSLayoutConstraint.activate([
+                r.widthAnchor.constraint(equalTo: convoStack.widthAnchor),
+                r.heightAnchor.constraint(equalToConstant: 48),
+                name.topAnchor.constraint(equalTo: r.topAnchor, constant: 7),
+                name.leadingAnchor.constraint(equalTo: r.leadingAnchor, constant: 14),
+                t.topAnchor.constraint(equalTo: r.topAnchor, constant: 8),
+                t.trailingAnchor.constraint(equalTo: r.trailingAnchor, constant: -12),
+                name.trailingAnchor.constraint(lessThanOrEqualTo: t.leadingAnchor, constant: -6),
+                prev.leadingAnchor.constraint(equalTo: r.leadingAnchor, constant: 14),
+                prev.trailingAnchor.constraint(equalTo: r.trailingAnchor, constant: -12),
+                prev.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 2),
+            ])
+            r.onClick = { [weak self] in self?.selectConvo(i) }
         }
     }
-    @objc private func markReadSel() {
-        guard let i = selIndex else { return }
-        Modem.smsSetRead(index: msgs[i].index) { [weak self] _ in self?.reload() }
+
+    private func selectConvo(_ i: Int) {
+        guard i >= 0, i < convos.count else { selected = -1; showThread(); return }
+        selected = i
+        rebuildConvos()   // atualiza o highlight
+        headerName.stringValue = convos[i].phone
+        showThread()
     }
+
+    private func showThread() {
+        bubbleStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard selected >= 0, selected < convos.count else { emptyLbl.isHidden = false; return }
+        emptyLbl.isHidden = true
+        for m in convos[selected].msgs {
+            let sent = (m.box == 2)
+            bubbleStack.addArrangedSubview(makeBubble(m.content, time: hhmm(m.date), sent: sent))
+            if m.unread { Modem.smsSetRead(index: m.index) { _ in } }
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let doc = self.bubbleScroll.documentView else { return }
+            self.bubbleScroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, doc.frame.height - self.bubbleScroll.contentView.bounds.height)))
+        }
+    }
+
+    private func makeBubble(_ text: String, time: String, sent: Bool) -> NSView {
+        let rowV = NSView(); rowV.translatesAutoresizingMaskIntoConstraints = false
+        let bg = NSView(); bg.wantsLayer = true
+        bg.layer?.backgroundColor = (sent ? NSColor(srgbRed: 0.09, green: 0.34, blue: 0.26, alpha: 1) : C_PANEL2).cgColor
+        bg.layer?.cornerRadius = 12; bg.translatesAutoresizingMaskIntoConstraints = false
+        let txt = mkLabel(text, 13, C_TXT, .regular); txt.lineBreakMode = .byWordWrapping; txt.maximumNumberOfLines = 0
+        txt.preferredMaxLayoutWidth = 360
+        let t = mkLabel(time, 9.5, C_DIM, .regular)
+        [txt, t].forEach { bg.addSubview($0) }
+        rowV.addSubview(bg)
+        NSLayoutConstraint.activate([
+            rowV.widthAnchor.constraint(equalTo: bubbleStack.widthAnchor),
+            txt.topAnchor.constraint(equalTo: bg.topAnchor, constant: 7),
+            txt.leadingAnchor.constraint(equalTo: bg.leadingAnchor, constant: 11),
+            txt.trailingAnchor.constraint(equalTo: bg.trailingAnchor, constant: -11),
+            t.topAnchor.constraint(equalTo: txt.bottomAnchor, constant: 2),
+            t.trailingAnchor.constraint(equalTo: bg.trailingAnchor, constant: -11),
+            t.bottomAnchor.constraint(equalTo: bg.bottomAnchor, constant: -6),
+            bg.topAnchor.constraint(equalTo: rowV.topAnchor),
+            bg.bottomAnchor.constraint(equalTo: rowV.bottomAnchor),
+            bg.widthAnchor.constraint(lessThanOrEqualTo: rowV.widthAnchor, multiplier: 0.75),
+        ])
+        if sent { bg.trailingAnchor.constraint(equalTo: rowV.trailingAnchor).isActive = true }
+        else    { bg.leadingAnchor.constraint(equalTo: rowV.leadingAnchor).isActive = true }
+        return rowV
+    }
+
+    @objc private func newConvo() {
+        let a = NSAlert(); a.messageText = "Nova conversa"; a.informativeText = "Número de destino:"
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24)); a.accessoryView = f
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancelar")
+        if a.runModal() == .alertFirstButtonReturn {
+            let phone = f.stringValue.trimmingCharacters(in: .whitespaces)
+            if !phone.isEmpty {
+                if let idx = convos.firstIndex(where: { $0.phone == phone }) { selectConvo(idx) }
+                else { convos.insert((phone: phone, msgs: []), at: 0); rebuildConvos(); selectConvo(0) }
+            }
+        }
+    }
+
     @objc private func sendMsg() {
-        let to = toField.stringValue.trimmingCharacters(in: .whitespaces)
+        guard selected >= 0, selected < convos.count else { statusLbl.stringValue = "Selecione/crie uma conversa."; return }
+        let to = convos[selected].phone
         let body = msgField.stringValue
-        guard !to.isEmpty, !body.isEmpty else { statusLbl.stringValue = "Preencha número e mensagem."; return }
+        guard !body.isEmpty else { return }
         statusLbl.stringValue = "Enviando…"
         Modem.smsSend(to: to, content: body) { [weak self] ok in
             self?.statusLbl.stringValue = ok ? "Enviada ✅" : "Falha ao enviar ❌"
-            if ok { self?.msgField.stringValue = ""; if self?.box == 2 { self?.reload() } }
+            if ok { self?.msgField.stringValue = ""; self?.reload() }
         }
-    }
-
-    // ===== Table data =====
-    func numberOfRows(in tableView: NSTableView) -> Int { msgs.count }
-    func tableView(_ t: NSTableView, objectValueFor col: NSTableColumn?, row: Int) -> Any? {
-        let m = msgs[row]
-        switch col?.identifier.rawValue {
-        case "u": return m.unread ? "●" : ""
-        case "phone": return m.phone
-        case "content": return m.content.replacingOccurrences(of: "\n", with: " ")
-        case "date": return m.date
-        default: return nil
-        }
-    }
-    func tableView(_ t: NSTableView, willDisplayCell cell: Any, for col: NSTableColumn?, row: Int) {
-        guard let c = cell as? NSTextFieldCell, row < msgs.count else { return }
-        if col?.identifier.rawValue == "u" { c.textColor = C_ACC }
-        else { c.textColor = msgs[row].unread ? C_TXT : C_DIM }
-        c.font = .systemFont(ofSize: 12, weight: msgs[row].unread ? .semibold : .regular)
     }
 }
 
 // Janela própria opcional (hospeda a mesma SMSView).
 final class SMSWindowController: NSWindowController {
     convenience init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 580),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "Mensagens (SMS)"; w.backgroundColor = C_BG
-        w.minSize = NSSize(width: 560, height: 440); w.appearance = NSAppearance(named: .darkAqua)
+        w.minSize = NSSize(width: 640, height: 460); w.appearance = NSAppearance(named: .darkAqua)
         self.init(window: w); w.center()
         w.contentView = SMSView(frame: .zero)
     }
